@@ -1,5 +1,7 @@
 package com.portal.backend;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -11,6 +13,8 @@ import java.util.Map;
 @RestController
 @RequestMapping("/api")
 public class HealthController {
+
+    private static final Logger log = LoggerFactory.getLogger(HealthController.class);
 
     private final JdbcTemplate jdbc;
 
@@ -28,8 +32,10 @@ public class HealthController {
             res.put("database", "UP");
             res.put("dbTime", dbTime);
         } catch (Exception e) {
+            // Log the details server-side only: DB errors can contain the host and username.
+            log.warn("Database health check failed", e);
             res.put("database", "DOWN");
-            res.put("error", e.getMessage());
+            res.put("error", "Database unavailable");
         }
         return res;
     }

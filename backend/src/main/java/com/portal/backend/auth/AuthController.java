@@ -1,0 +1,44 @@
+package com.portal.backend.auth;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import org.springframework.http.HttpStatus;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
+
+@RestController
+@RequestMapping("/api/auth")
+public class AuthController {
+
+    private final AppUserRepository users;
+    private final PasswordEncoder encoder;
+    private final TokenService tokens;
+    // Checked when the email is unknown, so "no such user" and "wrong password" take the same time.
+    private final String dummyHash;
+
+    public AuthController(AppUserRepository users, PasswordEncoder encoder, TokenService tokens) {
+        this.users = users;
+        this.encoder = encoder;
+        this.tokens = tokens;
+        this.dummyHash = encoder.encode("not-a-real-password");
+    }
+
+    public record LoginRequest(@NotBlank String email, @NotBlank String password) {}
+    public record LoginResponse(String token, UserView user) {}
+
+    @PostMapping("/login")
+    public LoginResponse login(@Valid @RequestBody LoginRequest body) {
+        var user = users.findByEmailIgnoreCase(body.email().trim());
+        boolean ok = encoder.matches(body.password(), user.map(AppUser::getPasswordHash).orElse(dummyHash));
+        if (user.isEmpty() || !ok) {
+            throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Wrong email or password");
+        }
+        return new LoginResponse(tokens.issue(user.get().getId()), UserView.of(user.get()));
+    }
+
+    @GetMapping("/me")
+    public UserView me(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
+        return UserView.of(me);
+    }
+}

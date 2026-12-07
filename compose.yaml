@@ -1,0 +1,38 @@
+# Local development only: a throwaway Postgres + the backend, so you can try changes before pushing.
+#   docker compose up --build        (backend on http://localhost:8081)
+#   cd frontend && npm run dev       (frontend on http://localhost:5173)
+# All values below are local test values. Production uses the env vars set on Render.
+services:
+  db:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: portal
+      POSTGRES_USER: portal
+      POSTGRES_PASSWORD: portal-dev
+    volumes:
+      - dbdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U portal -d portal"]
+      interval: 2s
+      retries: 30
+
+  backend:
+    build: ./backend
+    ports:
+      - "8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://db:5432/portal
+      DB_USERNAME: portal
+      DB_PASSWORD: portal-dev
+      FRONTEND_URL: http://localhost:5173
+      AUTH_SECRET: local-dev-only-secret-not-for-production-use
+      # First Testing Manager for local testing
+      ADMIN_EMAIL: manager@local.test
+      ADMIN_PASSWORD: manager-dev-pass
+      ADMIN_NAME: Local Manager
+
+volumes:
+  dbdata:

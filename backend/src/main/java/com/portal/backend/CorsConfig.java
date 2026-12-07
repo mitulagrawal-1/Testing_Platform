@@ -2,7 +2,9 @@ package com.portal.backend;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import com.portal.backend.auth.AuthInterceptor;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
 import java.util.Arrays;
@@ -14,6 +16,12 @@ public class CorsConfig implements WebMvcConfigurer {
     // Wildcards are allowed, e.g. https://*.vercel.app for Vercel preview deployments.
     @Value("${app.frontend-url}")
     private String frontendUrl;
+
+    private final AuthInterceptor authInterceptor;
+
+    public CorsConfig(AuthInterceptor authInterceptor) {
+        this.authInterceptor = authInterceptor;
+    }
 
     @Override
     public void addCorsMappings(CorsRegistry registry) {
@@ -29,5 +37,13 @@ public class CorsConfig implements WebMvcConfigurer {
                 .allowedOriginPatterns(origins)
                 .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS")
                 .allowedHeaders("*");
+    }
+
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        // Every /api route needs a login token except these public ones.
+        registry.addInterceptor(authInterceptor)
+                .addPathPatterns("/api/**")
+                .excludePathPatterns("/api/health", "/api/auth/login");
     }
 }

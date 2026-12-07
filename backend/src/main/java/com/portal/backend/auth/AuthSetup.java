@@ -6,6 +6,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.annotation.Order;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
@@ -21,6 +22,7 @@ public class AuthSetup {
 
     /** Creates the first Testing Manager from ADMIN_EMAIL / ADMIN_PASSWORD if there is none yet. */
     @Bean
+    @Order(1) // before SampleData, which needs a manager to own the demo projects
     public ApplicationRunner seedFirstManager(AppUserRepository users, PasswordEncoder encoder,
                                               @Value("${app.auth.admin-email:}") String email,
                                               @Value("${app.auth.admin-password:}") String password,

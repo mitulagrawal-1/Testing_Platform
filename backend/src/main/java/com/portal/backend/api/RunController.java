@@ -1,0 +1,526 @@
+package com.portal.backend.api;
+
+import com.portal.backend.auth.AppUser;
+import com.portal.backend.auth.AuthInterceptor;
+import com.portal.backend.domain.*;
+import com.portal.backend.domain.Enums.*;
+import com.portal.backend.domain.Repos.*;
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Size;
+import org.springframework.http.HttpStatus;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.bind.annotation.*;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.*;
+import java.util.function.Function;
+import java.util.stream.Collectors;
+
+@RestController
+@RequestMapping("/api")
+@Transactional
+public class RunController {
+
+    private final Access access;
+    private final ProjectRepo projects;
+    private final ProjectMemberRepo projectMembers;
+    private final ModuleRepo modules;
+    private final TestCaseRepo cases;
+    private final TestCaseVersionRepo versions;
+    private final TestRunRepo runs;
+    private final TestRunMemberRepo team;
+    private final TestRunItemRepo items;
+    private final TestRunItemHistoryRepo history;
+
+    public RunController(Access access, ProjectRepo projects, ProjectMemberRepo projectMembers, ModuleRepo modules,
+                         TestCaseRepo cases, TestCaseVersionRepo versions, TestRunRepo runs, TestRunMemberRepo team,
+                         TestRunItemRepo items, TestRunItemHistoryRepo history) {
+        this.access = access;
+        this.projects = projects;
+        this.projectMembers = projectMembers;
+        this.modules = modules;
+        this.cases = cases;
+        this.versions = versions;
+        this.runs = runs;
+        this.team = team;
+        this.items = items;
+        this.history = history;
+    }
+
+    // ---- request bodies ----
+
+    public enum TagMatch { ANY, ALL }
+
+    /** How to pick cases: the union of modules, tags and single cases, then the filters. */
+    public record Selection(List<Long> moduleIds, List<String> tags, TagMatch tagMatch, List<Long> caseIds,
+                            List<Priority> priorities, List<String> excludeTags) {}
+
+    public record CreateRun(@NotBlank @Size(max = 200) String name, @Size(max = 5000) String description,
+                            @Size(max = 100) String build, LocalDate dueDate, @NotNull List<Long> caseIds,
+                            List<Long> teamIds) {}
+
+    public record UpdateRun(@NotBlank @Size(max = 200) String name, @Size(max = 5000) String description,
+                            @Size(max = 100) String build, LocalDate dueDate) {}
+
+    public record Ids(@NotNull List<Long> ids) {}
+
+    public record Assignment(@NotNull Long itemId, Long userId) {}
+
+    public record Assignments(@NotNull List<Assignment> assignments) {}
+
+    public record ResultBody(@NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink) {}
+
+    // ---- runs in a project ----
+
+    @GetMapping("/projects/{pid}/runs")
+    @Transactional(readOnly = true)
+    public List<Dto.RunSummary> list(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid) {
+        access.project(me, pid);
+        return summaries(me, runs.findByProjectIdOrderByCreatedAtDesc(pid));
+    }
+
+    @PostMapping("/projects/{pid}/runs/preview")
+    @Transactional(readOnly = true)
+    public List<Dto.CaseSummary> preview(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
+                                         @RequestBody Selection sel) {
+        Project p = access.project(me, pid);
+        List<TestModule> mods = modules.findByProjectIdOrderByNameAsc(pid);
+        Map<Long, String> modNames = mods.stream().collect(Collectors.toMap(TestModule::getId, TestModule::getName));
+        Map<Long, String> modPaths = paths(mods);
+        return select(pid, sel, mods).stream()
+                .sorted(Comparator.comparing((TestCase c) -> modPaths.getOrDefault(c.getModuleId(), ""))
+                        .thenComparingInt(TestCase::getNumber))
+                .map(c -> CaseController.summary(p, c, modNames))
+                .toList();
+    }
+
+    @PostMapping("/projects/{pid}/runs")
+    @ResponseStatus(HttpStatus.CREATED)
+    public Dto.RunSummary create(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
+                                 @Valid @RequestBody CreateRun body) {
+        Project p = access.project(me, pid);
+        if (p.isArchived()) throw Access.conflict("This project is archived");
+        List<TestCase> picked = activeCasesOf(pid, body.caseIds());
+        if (picked.isEmpty()) throw Access.bad("Pick at least one test case");
+
+        TestRun r = new TestRun(pid, body.name().trim(), me.getId());
+        r.setDescription(Access.clean(body.description()));
+        r.setBuild(Access.clean(body.build()));
+        r.setDueDate(body.dueDate());
+        r = runs.save(r);
+        for (TestCase c : picked) items.save(new TestRunItem(r.getId(), c.getId(), c.getVersion()));
+        if (body.teamIds() != null) setTeam(r, body.teamIds());
+        return summaries(me, List.of(r)).get(0);
+    }
+
+    // ---- one run ----
+
+    @GetMapping("/runs/{id}")
+    @Transactional(readOnly = true)
+    public Map<String, Object> get(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        return detail(me, access.run(me, id));
+    }
+
+    @PutMapping("/runs/{id}")
+    public Map<String, Object> update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                      @Valid @RequestBody UpdateRun body) {
+        TestRun r = access.run(me, id);
+        requireCreatorOrManager(me, r);
+        r.setName(body.name().trim());
+        r.setDescription(Access.clean(body.description()));
+        r.setBuild(Access.clean(body.build()));
+        r.setDueDate(body.dueDate());
+        return detail(me, r);
+    }
+
+    @DeleteMapping("/runs/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void delete(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        TestRun r = access.run(me, id);
+        if (!access.isManager(me, r.getProjectId())) throw Access.forbidden("Only a Test Manager can delete runs");
+        List<Long> itemIds = items.findByRunId(id).stream().map(TestRunItem::getId).toList();
+        if (!itemIds.isEmpty()) history.deleteByItemIdIn(itemIds);
+        items.deleteByRunId(id);
+        team.deleteByRunId(id);
+        runs.delete(r);
+    }
+
+    /** Adds more cases to an existing run (the run doesn't follow its tag rule by itself). */
+    @PostMapping("/runs/{id}/cases")
+    public Map<String, Object> addCases(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                        @Valid @RequestBody Ids body) {
+        TestRun r = openRun(me, id);
+        Set<Long> already = items.findByRunId(id).stream().map(TestRunItem::getTestCaseId).collect(Collectors.toSet());
+        for (TestCase c : activeCasesOf(r.getProjectId(), body.ids())) {
+            if (!already.contains(c.getId())) items.save(new TestRunItem(id, c.getId(), c.getVersion()));
+        }
+        return detail(me, r);
+    }
+
+    /** Removes cases that haven't been executed yet; executed ones are history and stay. */
+    @PostMapping("/runs/{id}/items/remove")
+    public Map<String, Object> removeItems(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                           @Valid @RequestBody Ids body) {
+        TestRun r = openRun(me, id);
+        Set<Long> ids = new HashSet<>(body.ids());
+        for (TestRunItem i : items.findByRunId(id)) {
+            if (!ids.contains(i.getId())) continue;
+            if (i.getExecutedAt() != null) throw Access.conflict("Cases that already have a result can't be removed");
+            items.delete(i);
+        }
+        return detail(me, r);
+    }
+
+    /** Sets the run's team. Cases assigned to someone who leaves the team become unassigned. */
+    @PutMapping("/runs/{id}/team")
+    public Map<String, Object> putTeam(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                       @Valid @RequestBody Ids body) {
+        TestRun r = openRun(me, id);
+        setTeam(r, body.ids());
+        return detail(me, r);
+    }
+
+    @PutMapping("/runs/{id}/assignments")
+    public Map<String, Object> assign(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                      @Valid @RequestBody Assignments body) {
+        TestRun r = openRun(me, id);
+        Set<Long> teamIds = teamIds(id);
+        Map<Long, TestRunItem> byId = items.findByRunId(id).stream().collect(Collectors.toMap(TestRunItem::getId, Function.identity()));
+        for (Assignment a : body.assignments()) {
+            TestRunItem i = byId.get(a.itemId());
+            if (i == null) throw Access.bad("Case is not in this run");
+            if (a.userId() != null && !teamIds.contains(a.userId())) throw Access.bad("Assignees must be on the run's team");
+            i.setAssigneeId(a.userId());
+        }
+        return detail(me, r);
+    }
+
+    @PostMapping("/runs/{id}/close")
+    public Map<String, Object> close(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        TestRun r = access.run(me, id);
+        requireCreatorOrManager(me, r);
+        if (r.getStatus() == RunStatus.COMPLETED) return detail(me, r);
+        long untested = items.findByRunId(id).stream().filter(i -> i.getResult() == Result.UNTESTED).count();
+        if (untested > 0) throw Access.conflict(untested + (untested == 1 ? " case is" : " cases are") + " still untested");
+        r.setStatus(RunStatus.COMPLETED);
+        r.setClosedAt(Instant.now());
+        return detail(me, r);
+    }
+
+    @PostMapping("/runs/{id}/reopen")
+    public Map<String, Object> reopen(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        TestRun r = access.run(me, id);
+        if (!access.isManager(me, r.getProjectId())) throw Access.forbidden("Only a Test Manager can reopen a run");
+        if (r.getStatus() == RunStatus.COMPLETED) {
+            r.setStatus(RunStatus.IN_PROGRESS);
+            r.setClosedAt(null);
+        }
+        return detail(me, r);
+    }
+
+    // ---- executing a case ----
+
+    @GetMapping("/run-items/{id}")
+    @Transactional(readOnly = true)
+    public Map<String, Object> item(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        TestRunItem i = items.findById(id).orElseThrow(() -> Access.notFound("Run item"));
+        access.run(me, i.getRunId());
+        return itemDetail(i);
+    }
+
+    @PostMapping("/run-items/{id}/result")
+    public Map<String, Object> record(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                      @Valid @RequestBody ResultBody body) {
+        TestRunItem i = items.findById(id).orElseThrow(() -> Access.notFound("Run item"));
+        TestRun r = openRun(me, i.getRunId());
+        if (body.result() == Result.UNTESTED) throw Access.bad("Pick a result");
+        String comment = Access.clean(body.comment());
+        if (body.result() == Result.FAILED && comment == null) throw Access.bad("Add a comment saying what failed");
+        if (body.result() == Result.BLOCKED && comment == null) throw Access.bad("Add the reason it is blocked");
+        i.record(body.result(), comment, Access.clean(body.bugLink()), me.getId());
+        history.save(new TestRunItemHistory(i));
+        if (r.getStatus() == RunStatus.NOT_STARTED) r.setStatus(RunStatus.IN_PROGRESS);
+        return itemDetail(i);
+    }
+
+    // ---- dashboard ----
+
+    @GetMapping("/me/dashboard")
+    @Transactional(readOnly = true)
+    public Map<String, Object> dashboard(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
+        Set<Long> visible = access.visibleProjects(me).stream().map(Project::getId).collect(Collectors.toSet());
+        Set<Long> myRunIds = team.findByUserId(me.getId()).stream().map(TestRunMember::getRunId).collect(Collectors.toSet());
+        List<TestRunItem> mine = items.findByAssigneeId(me.getId());
+        mine.forEach(i -> myRunIds.add(i.getRunId()));
+
+        List<TestRun> myRuns = runs.findByIdIn(myRunIds).stream()
+                .filter(r -> visible.contains(r.getProjectId()))
+                .filter(r -> r.getStatus() != RunStatus.COMPLETED)
+                .sorted(Comparator.comparing(TestRun::getCreatedAt).reversed())
+                .toList();
+        Set<Long> openRunIds = myRuns.stream().map(TestRun::getId).collect(Collectors.toSet());
+
+        // Every case waiting for me in open runs, critical first.
+        Map<Long, TestRun> runById = myRuns.stream().collect(Collectors.toMap(TestRun::getId, Function.identity()));
+        List<TestRunItem> queue = mine.stream()
+                .filter(i -> openRunIds.contains(i.getRunId()))
+                .filter(i -> i.getResult() == Result.UNTESTED || i.getResult() == Result.RETEST)
+                .toList();
+        Map<Long, TestCase> caseById = cases.findAllById(queue.stream().map(TestRunItem::getTestCaseId).toList()).stream()
+                .collect(Collectors.toMap(TestCase::getId, Function.identity()));
+        Map<Long, Project> projById = projects.findAllById(visible).stream().collect(Collectors.toMap(Project::getId, Function.identity()));
+
+        List<Map<String, Object>> queueViews = queue.stream()
+                .filter(i -> caseById.containsKey(i.getTestCaseId()))
+                .sorted(Comparator.comparing((TestRunItem i) -> caseById.get(i.getTestCaseId()).getPriority())
+                        .thenComparing(TestRunItem::getId))
+                .limit(100)
+                .map(i -> {
+                    TestCase c = caseById.get(i.getTestCaseId());
+                    TestRun r = runById.get(i.getRunId());
+                    Project p = projById.get(r.getProjectId());
+                    Map<String, Object> m = new LinkedHashMap<>();
+                    m.put("itemId", i.getId());
+                    m.put("runId", r.getId());
+                    m.put("runName", r.getName());
+                    m.put("projectKey", p.getKey());
+                    m.put("caseKey", CaseController.key(p, c));
+                    m.put("title", c.getTitle());
+                    m.put("priority", c.getPriority());
+                    m.put("result", i.getResult());
+                    m.put("dueDate", r.getDueDate());
+                    return m;
+                })
+                .toList();
+
+        Dto.Counts myTotals = Dto.Counts.of(mine.stream().filter(i -> openRunIds.contains(i.getRunId())).toList());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("myRuns", summaries(me, myRuns));
+        out.put("queue", queueViews);
+        out.put("myTotals", myTotals);
+        out.put("projectCount", visible.size());
+        return out;
+    }
+
+    // ---- helpers ----
+
+    private TestRun openRun(AppUser me, Long runId) {
+        TestRun r = access.run(me, runId);
+        if (r.getStatus() == RunStatus.COMPLETED) throw Access.conflict("This run is completed. A Test Manager can reopen it");
+        return r;
+    }
+
+    private void requireCreatorOrManager(AppUser me, TestRun r) {
+        if (!me.getId().equals(r.getCreatedBy()) && !access.isManager(me, r.getProjectId())) {
+            throw Access.forbidden("Only the run's creator or a Test Manager can do this");
+        }
+    }
+
+    private void setTeam(TestRun r, List<Long> userIds) {
+        Set<Long> allowed = projectMembers.findByProjectId(r.getProjectId()).stream()
+                .map(ProjectMember::getUserId).collect(Collectors.toSet());
+        Set<Long> wanted = new LinkedHashSet<>(userIds);
+        for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only project members can be on a run's team");
+        team.deleteByRunId(r.getId());
+        team.flush();
+        wanted.forEach(u -> team.save(new TestRunMember(r.getId(), u)));
+        for (TestRunItem i : items.findByRunId(r.getId())) {
+            if (i.getAssigneeId() != null && !wanted.contains(i.getAssigneeId())) i.setAssigneeId(null);
+        }
+    }
+
+    private Set<Long> teamIds(Long runId) {
+        return team.findByRunId(runId).stream().map(TestRunMember::getUserId).collect(Collectors.toSet());
+    }
+
+    private List<TestCase> activeCasesOf(Long pid, Collection<Long> ids) {
+        List<TestCase> list = cases.findAllById(new LinkedHashSet<>(ids));
+        for (TestCase c : list) {
+            if (!c.getProjectId().equals(pid)) throw Access.bad("A run can only contain cases from its own project");
+            if (c.getStatus() != CaseStatus.ACTIVE) throw Access.bad("Archived cases can't be added to a run");
+        }
+        return list;
+    }
+
+    private List<TestCase> select(Long pid, Selection sel, List<TestModule> mods) {
+        List<TestCase> active = cases.findByProjectIdOrderByNumberAsc(pid).stream()
+                .filter(c -> c.getStatus() == CaseStatus.ACTIVE).toList();
+
+        Set<Long> moduleIds = sel.moduleIds() == null || sel.moduleIds().isEmpty() ? Set.of()
+                : ModuleController.subtree(sel.moduleIds(), mods);
+        Set<String> want = CaseController.normalizeTags(sel.tags());
+        boolean all = sel.tagMatch() == TagMatch.ALL;
+        Set<Long> single = sel.caseIds() == null ? Set.of() : new HashSet<>(sel.caseIds());
+        Set<Priority> prios = sel.priorities() == null || sel.priorities().isEmpty() ? null : EnumSet.copyOf(sel.priorities());
+        Set<String> exclude = CaseController.normalizeTags(sel.excludeTags());
+
+        return active.stream()
+                .filter(c -> {
+                    Set<String> names = c.getTags().stream().map(Tag::getName).collect(Collectors.toSet());
+                    boolean byTag = !want.isEmpty() && (all ? names.containsAll(want) : want.stream().anyMatch(names::contains));
+                    return moduleIds.contains(c.getModuleId()) || byTag || single.contains(c.getId());
+                })
+                .filter(c -> prios == null || prios.contains(c.getPriority()))
+                .filter(c -> exclude.isEmpty() || c.getTags().stream().noneMatch(t -> exclude.contains(t.getName())))
+                .toList();
+    }
+
+    /** "Checkout / Payment / UPI" for sorting cases in tree order. */
+    private static Map<Long, String> paths(List<TestModule> mods) {
+        Map<Long, TestModule> byId = mods.stream().collect(Collectors.toMap(TestModule::getId, Function.identity()));
+        Map<Long, String> out = new HashMap<>();
+        for (TestModule m : mods) {
+            Deque<String> parts = new ArrayDeque<>();
+            TestModule cur = m;
+            int guard = 0;
+            while (cur != null && guard++ < 10) {
+                parts.addFirst(cur.getName().toLowerCase());
+                cur = cur.getParentId() == null ? null : byId.get(cur.getParentId());
+            }
+            out.put(m.getId(), String.join(" / ", parts));
+        }
+        return out;
+    }
+
+    private List<Dto.RunSummary> summaries(AppUser me, List<TestRun> list) {
+        if (list.isEmpty()) return List.of();
+        List<Long> ids = list.stream().map(TestRun::getId).toList();
+        Map<Long, List<TestRunItem>> itemsByRun = items.findByRunIdIn(ids).stream().collect(Collectors.groupingBy(TestRunItem::getRunId));
+        Map<Long, List<Long>> teamByRun = new HashMap<>();
+        Set<Long> userIds = new HashSet<>();
+        for (TestRun r : list) {
+            List<Long> t = team.findByRunId(r.getId()).stream().map(TestRunMember::getUserId).toList();
+            teamByRun.put(r.getId(), t);
+            userIds.addAll(t);
+            userIds.add(r.getCreatedBy());
+        }
+        Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
+        Map<Long, Project> projById = projects.findAllById(list.stream().map(TestRun::getProjectId).collect(Collectors.toSet()))
+                .stream().collect(Collectors.toMap(Project::getId, Function.identity()));
+
+        return list.stream().map(r -> {
+            List<TestRunItem> its = itemsByRun.getOrDefault(r.getId(), List.of());
+            Project p = projById.get(r.getProjectId());
+            return new Dto.RunSummary(r.getId(), r.getProjectId(), p.getKey(), p.getName(), r.getName(), r.getBuild(),
+                    r.getDueDate(), r.getStatus(), refs.get(r.getCreatedBy()), r.getCreatedAt(), r.getClosedAt(),
+                    Dto.Counts.of(its),
+                    Dto.Counts.of(its.stream().filter(i -> me.getId().equals(i.getAssigneeId())).toList()),
+                    teamByRun.get(r.getId()).stream().map(refs::get).filter(Objects::nonNull).toList());
+        }).toList();
+    }
+
+    private Map<String, Object> detail(AppUser me, TestRun r) {
+        Project p = projects.findById(r.getProjectId()).orElseThrow();
+        List<TestRunItem> its = items.findByRunId(r.getId());
+        Map<Long, TestCase> caseById = cases.findAllById(its.stream().map(TestRunItem::getTestCaseId).toList()).stream()
+                .collect(Collectors.toMap(TestCase::getId, Function.identity()));
+        List<TestModule> mods = modules.findByProjectIdOrderByNameAsc(p.getId());
+        Map<Long, String> modNames = mods.stream().collect(Collectors.toMap(TestModule::getId, TestModule::getName));
+        Map<Long, String> modPaths = paths(mods);
+
+        Set<Long> userIds = new HashSet<>(teamIds(r.getId()));
+        its.forEach(i -> {
+            userIds.add(i.getAssigneeId());
+            userIds.add(i.getExecutedBy());
+        });
+        userIds.add(r.getCreatedBy());
+        Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
+
+        List<Dto.RunItemView> views = its.stream()
+                .filter(i -> caseById.containsKey(i.getTestCaseId()))
+                .sorted(Comparator.comparing((TestRunItem i) -> modPaths.getOrDefault(caseById.get(i.getTestCaseId()).getModuleId(), ""))
+                        .thenComparingInt(i -> caseById.get(i.getTestCaseId()).getNumber()))
+                .map(i -> {
+                    TestCase c = caseById.get(i.getTestCaseId());
+                    return new Dto.RunItemView(i.getId(), c.getId(), CaseController.key(p, c), c.getTitle(), c.getModuleId(),
+                            modNames.get(c.getModuleId()), c.getPriority(), c.getType(), CaseController.tagNames(c),
+                            i.getCaseVersion(), c.getVersion(), refs.get(i.getAssigneeId()), i.getResult(), i.getComment(),
+                            i.getBugLink(), refs.get(i.getExecutedBy()), i.getExecutedAt());
+                })
+                .toList();
+
+        // Report breakdowns
+        Map<Long, List<TestRunItem>> byModule = its.stream().filter(i -> caseById.containsKey(i.getTestCaseId()))
+                .collect(Collectors.groupingBy(i -> caseById.get(i.getTestCaseId()).getModuleId()));
+        List<Dto.Breakdown> moduleBreakdown = byModule.entrySet().stream()
+                .map(e -> new Dto.Breakdown(modNames.getOrDefault(e.getKey(), "?"), e.getKey(), Dto.Counts.of(e.getValue())))
+                .sorted(Comparator.comparing(Dto.Breakdown::label, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+        Map<Optional<Long>, List<TestRunItem>> byPerson = its.stream()
+                .collect(Collectors.groupingBy(i -> Optional.ofNullable(i.getAssigneeId())));
+        List<Dto.Breakdown> personBreakdown = byPerson.entrySet().stream()
+                .map(e -> new Dto.Breakdown(e.getKey().map(id -> refs.get(id) == null ? "?" : refs.get(id).name()).orElse("Unassigned"),
+                        e.getKey().orElse(null), Dto.Counts.of(e.getValue())))
+                .sorted(Comparator.comparing((Dto.Breakdown b) -> b.id() == null).thenComparing(Dto.Breakdown::label, String.CASE_INSENSITIVE_ORDER))
+                .toList();
+
+        boolean manager = access.isManager(me, p.getId());
+        boolean creator = me.getId().equals(r.getCreatedBy());
+        boolean completed = r.getStatus() == RunStatus.COMPLETED;
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("run", summaries(me, List.of(r)).get(0));
+        out.put("description", r.getDescription());
+        out.put("items", views);
+        out.put("byModule", moduleBreakdown);
+        out.put("byPerson", personBreakdown);
+        out.put("permissions", Map.of(
+                "canEdit", !completed && (creator || manager),
+                "canClose", !completed && (creator || manager),
+                "canReopen", completed && manager,
+                "canDelete", manager,
+                "canWork", !completed));
+        return out;
+    }
+
+    private Map<String, Object> itemDetail(TestRunItem i) {
+        TestCase c = cases.findById(i.getTestCaseId()).orElseThrow();
+        Project p = projects.findById(c.getProjectId()).orElseThrow();
+        TestRun r = runs.findById(i.getRunId()).orElseThrow();
+        // Show the case as it was when it entered the run.
+        var snap = versions.findByTestCaseIdAndVersion(c.getId(), i.getCaseVersion());
+        List<TestRunItemHistory> attempts = history.findByItemIdOrderByExecutedAtDesc(i.getId());
+        Set<Long> userIds = new HashSet<>();
+        attempts.forEach(h -> userIds.add(h.getExecutedBy()));
+        userIds.add(i.getAssigneeId());
+        Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
+
+        Map<String, Object> caseView = new LinkedHashMap<>();
+        caseView.put("id", c.getId());
+        caseView.put("key", CaseController.key(p, c));
+        caseView.put("title", snap.map(TestCaseVersion::getTitle).orElse(c.getTitle()));
+        caseView.put("preconditions", snap.map(TestCaseVersion::getPreconditions).orElse(c.getPreconditions()));
+        caseView.put("steps", snap.map(TestCaseVersion::getSteps).orElse(c.getSteps()));
+        caseView.put("priority", snap.map(TestCaseVersion::getPriority).orElse(c.getPriority()));
+        caseView.put("type", snap.map(TestCaseVersion::getType).orElse(c.getType()));
+        caseView.put("tags", CaseController.tagNames(c));
+        caseView.put("moduleName", modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null));
+        caseView.put("version", i.getCaseVersion());
+        caseView.put("currentVersion", c.getVersion());
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("id", i.getId());
+        out.put("runId", r.getId());
+        out.put("runName", r.getName());
+        out.put("runStatus", r.getStatus());
+        out.put("assignee", refs.get(i.getAssigneeId()));
+        out.put("result", i.getResult());
+        out.put("comment", i.getComment());
+        out.put("bugLink", i.getBugLink());
+        out.put("case", caseView);
+        out.put("history", attempts.stream().map(h -> {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("result", h.getResult());
+            m.put("comment", h.getComment());
+            m.put("bugLink", h.getBugLink());
+            m.put("executedBy", refs.get(h.getExecutedBy()));
+            m.put("executedAt", h.getExecutedAt());
+            return m;
+        }).toList());
+        return out;
+    }
+}

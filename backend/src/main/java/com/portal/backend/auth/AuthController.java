@@ -41,4 +41,18 @@ public class AuthController {
     public UserView me(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
         return UserView.of(me);
     }
+
+    public record ChangePassword(@NotBlank String currentPassword,
+                                 @NotBlank @jakarta.validation.constraints.Size(min = 8, max = 72) String newPassword) {}
+
+    @PostMapping("/password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void changePassword(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me,
+                               @Valid @RequestBody ChangePassword body) {
+        if (!encoder.matches(body.currentPassword(), me.getPasswordHash())) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Current password is wrong");
+        }
+        me.setPasswordHash(encoder.encode(body.newPassword()));
+        users.save(me);
+    }
 }

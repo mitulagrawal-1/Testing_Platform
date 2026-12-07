@@ -1,0 +1,70 @@
+package com.portal.backend.domain;
+
+import org.springframework.data.jpa.repository.JpaRepository;
+
+import java.util.Collection;
+import java.util.List;
+import java.util.Optional;
+
+/** Spring Data repositories for the workflow entities. */
+public final class Repos {
+    private Repos() {
+    }
+
+    public interface ProjectRepo extends JpaRepository<Project, Long> {
+        boolean existsByKeyIgnoreCase(String key);
+        List<Project> findAllByOrderByNameAsc();
+    }
+
+    public interface ProjectMemberRepo extends JpaRepository<ProjectMember, Long> {
+        List<ProjectMember> findByProjectId(Long projectId);
+        List<ProjectMember> findByUserId(Long userId);
+        Optional<ProjectMember> findByProjectIdAndUserId(Long projectId, Long userId);
+    }
+
+    public interface ModuleRepo extends JpaRepository<TestModule, Long> {
+        List<TestModule> findByProjectIdOrderByNameAsc(Long projectId);
+        boolean existsByParentId(Long parentId);
+        long countByProjectId(Long projectId);
+    }
+
+    public interface TagRepo extends JpaRepository<Tag, Long> {
+        List<Tag> findByProjectIdOrderByNameAsc(Long projectId);
+        Optional<Tag> findByProjectIdAndName(Long projectId, String name);
+    }
+
+    public interface TestCaseRepo extends JpaRepository<TestCase, Long> {
+        List<TestCase> findByProjectIdOrderByNumberAsc(Long projectId);
+        boolean existsByModuleId(Long moduleId);
+        long countByProjectIdAndStatus(Long projectId, Enums.CaseStatus status);
+    }
+
+    public interface TestCaseVersionRepo extends JpaRepository<TestCaseVersion, Long> {
+        Optional<TestCaseVersion> findByTestCaseIdAndVersion(Long testCaseId, int version);
+        void deleteByTestCaseId(Long testCaseId);
+    }
+
+    public interface TestRunRepo extends JpaRepository<TestRun, Long> {
+        List<TestRun> findByProjectIdOrderByCreatedAtDesc(Long projectId);
+        List<TestRun> findByIdIn(Collection<Long> ids);
+    }
+
+    public interface TestRunMemberRepo extends JpaRepository<TestRunMember, Long> {
+        List<TestRunMember> findByRunId(Long runId);
+        List<TestRunMember> findByUserId(Long userId);
+        void deleteByRunId(Long runId);
+    }
+
+    public interface TestRunItemRepo extends JpaRepository<TestRunItem, Long> {
+        List<TestRunItem> findByRunId(Long runId);
+        List<TestRunItem> findByRunIdIn(Collection<Long> runIds);
+        List<TestRunItem> findByAssigneeId(Long assigneeId);
+        boolean existsByTestCaseId(Long testCaseId);
+        void deleteByRunId(Long runId);
+    }
+
+    public interface TestRunItemHistoryRepo extends JpaRepository<TestRunItemHistory, Long> {
+        List<TestRunItemHistory> findByItemIdOrderByExecutedAtDesc(Long itemId);
+        void deleteByItemIdIn(Collection<Long> itemIds);
+    }
+}

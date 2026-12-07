@@ -47,4 +47,22 @@ public class UserController {
         AppUser saved = users.save(new AppUser(email, body.name().trim(), encoder.encode(body.password()), body.role()));
         return UserView.of(saved);
     }
+
+    public record UpdateUserRequest(@Size(max = 100) String name, Role role, @Size(min = 8, max = 72) String password) {}
+
+    /** Rename, change global role, or reset a password. A manager can't demote themself, so there's always one. */
+    @PutMapping("/{id}")
+    public UserView update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                           @Valid @RequestBody UpdateUserRequest body) {
+        AppUser u = users.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
+        if (body.name() != null && !body.name().isBlank()) u.setName(body.name().trim());
+        if (body.role() != null) {
+            if (u.getId().equals(me.getId()) && body.role() != Role.TEST_MANAGER) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can't remove your own manager role");
+            }
+            u.setRole(body.role());
+        }
+        if (body.password() != null) u.setPasswordHash(encoder.encode(body.password()));
+        return UserView.of(users.save(u));
+    }
 }

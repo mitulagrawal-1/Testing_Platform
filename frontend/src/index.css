@@ -1,0 +1,21 @@
+* { box-sizing: border-box; margin: 0; }
+body { font-family: system-ui, -apple-system, sans-serif; background: #f6f7fb; color: #1d2433; }
+.page { max-width: 960px; margin: 0 auto; padding: 0 20px; }
+.nav { display: flex; justify-content: space-between; align-items: center; padding: 20px 0; }
+.logo { font-weight: 700; font-size: 20px; color: #3b5bdb; }
+.nav nav { display: flex; gap: 20px; align-items: center; }
+.nav a { color: #1d2433; text-decoration: none; }
+.hero { text-align: center; padding: 80px 0 60px; }
+.hero h1 { font-size: 44px; margin-bottom: 14px; }
+.hero p { color: #5c6475; font-size: 18px; margin-bottom: 28px; }
+.actions { display: flex; gap: 12px; justify-content: center; }
+.btn, .btn-outline, .btn-small { cursor: pointer; border-radius: 8px; font-size: 15px; }
+.btn { background: #3b5bdb; color: #fff; border: none; padding: 12px 22px; }
+.btn-outline { background: transparent; color: #3b5bdb; border: 1.5px solid #3b5bdb; padding: 10px 20px; }
+.btn-small { background: #e7ebf7; border: none; padding: 6px 12px; margin: 12px 0 8px; }
+.status { background: #fff; border-radius: 12px; padding: 20px 24px; box-shadow: 0 1px 4px rgba(0,0,0,.06); }
+.status h3 { margin-bottom: 10px; }
+.status ul { list-style: none; padding: 0; line-height: 1.8; }
+.up { color: #2b8a3e; }
+.down { color: #c92a2a; }
+.muted { color: #868e96; font-size: 13px; }

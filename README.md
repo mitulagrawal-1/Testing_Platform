@@ -33,8 +33,10 @@ If you change `VITE_API_URL` on Vercel, redeploy the frontend.
 ## Run locally
 ```
 # backend (needs Java 21 + Maven)
+# DB credentials come from .env.local in the repo root, written by:
+#   neon init --org-id org-delicate-sunset-62564387 --project-id rough-breeze-51765940 --no-config
+# (or set DB_URL / DB_USERNAME / DB_PASSWORD yourself; those take priority)
 cd backend
-export DB_URL=... DB_USERNAME=... DB_PASSWORD=...
 mvn spring-boot:run
 
 # frontend

@@ -179,21 +179,21 @@ function MembersTab({ project }) {
       {loading ? <Skeleton /> : (
         <div className="list">
           {data?.map((m) => {
-            // Workspace-wide Test Managers are managers everywhere, so their project role can't be lowered.
-            const fixed = m.globalRole === 'TEST_MANAGER'
+            // Super Admins manage every project, so their project role can't be changed.
+            const fixed = m.globalRole === 'SUPER_ADMIN'
             return (
               <div key={m.userId} className="list-item">
                 <Avatar name={m.name} size={34} />
                 <div className="grow" style={{ minWidth: 0 }}>
                   <b>{m.name}</b>{m.userId === user.id && <span className="muted"> (you)</span>}
-                  <div className="muted small">{m.email}{fixed && ' · workspace Test Manager'}</div>
+                  <div className="muted small">{m.email}</div>
                 </div>
                 {isPM && !fixed && !project.archived ? (
                   <Segmented size="sm" value={m.role} onChange={(r) => changeRole(m, r)} options={[
                     { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' },
                   ]} />
-                ) : <span className={`badge-role ${m.role === 'TEST_MANAGER' || fixed ? 'mgr' : ''}`}>{fixed ? 'Test Manager' : ROLE_LABELS[m.role]}</span>}
-                {isPM && !project.archived && m.userId !== user.id
+                ) : <span className={`badge-role ${m.role === 'TEST_MANAGER' || fixed ? 'mgr' : ''}`}>{fixed ? 'Super Admin' : ROLE_LABELS[m.role]}</span>}
+                {isPM && !project.archived && m.userId !== user.id && !fixed
                   ? <Menu items={[{ label: 'Remove from project', danger: true, onClick: () => remove(m) }]} />
                   : isPM && <span style={{ width: 30 }} />}
               </div>
@@ -213,6 +213,7 @@ function AddMembers({ project, current, onClose, onDone }) {
   const [picked, setPicked] = useState({})
   const [q, setQ] = useState('')
   const [busy, setBusy] = useState(false)
+  const [inviting, setInviting] = useState(false)
   const have = new Set(current.map((m) => m.userId))
   const candidates = (users || []).filter((u) => !have.has(u.id))
     .filter((u) => !q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase()))
@@ -237,10 +238,12 @@ function AddMembers({ project, current, onClose, onDone }) {
   }
 
   const n = Object.keys(picked).length
+  if (inviting) return <InviteMember project={project} onBack={() => setInviting(false)} onClose={onClose} onDone={onDone} />
   return (
     <Modal title={`Add people to ${project.key}`} onClose={onClose} footer={
       <>
-        <span className="muted small grow">New accounts are created on the People page.</span>
+        <button className="btn btn-ghost" onClick={() => setInviting(true)}><Icon name="plus" size={14} /> Invite by email</button>
+        <span className="grow" />
         <button className="btn btn-ghost" onClick={onClose}>Cancel</button>
         <button className="btn" disabled={!n || busy} onClick={save}>{busy ? 'Adding…' : n ? `Add ${n}` : 'Add'}</button>
       </>
@@ -257,7 +260,7 @@ function AddMembers({ project, current, onClose, onDone }) {
               <div className="grow" style={{ minWidth: 0 }}><b>{u.name}</b><div className="muted small">{u.email}</div></div>
               {picked[u.id] && (
                 <span onClick={(e) => e.stopPropagation()}>
-                  <Segmented size="sm" value={picked[u.id]} disabled={u.role === 'TEST_MANAGER'} onChange={(r) => setPicked({ ...picked, [u.id]: r })} options={[
+                  <Segmented size="sm" value={picked[u.id]} onChange={(r) => setPicked({ ...picked, [u.id]: r })} options={[
                     { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' },
                   ]} />
                 </span>
@@ -267,6 +270,48 @@ function AddMembers({ project, current, onClose, onDone }) {
           {users && candidates.length === 0 && <p className="muted" style={{ padding: '12px 20px' }}>{q ? 'Nobody matches.' : 'Everyone is already on this project.'}</p>}
         </div>
       </div>
+    </Modal>
+  )
+}
+
+/** Add someone by email; creates their account first if they don't have one yet. */
+function InviteMember({ project, onBack, onClose, onDone }) {
+  const toast = useToast()
+  const [f, setF] = useState({ email: '', name: '', password: '', role: 'TESTER' })
+  const [err, setErr] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    setBusy(true)
+    setErr(null)
+    try {
+      const list = await api(`/api/projects/${project.id}/members/invite`, {
+        method: 'POST', body: { ...f, email: f.email.trim(), name: f.name.trim() },
+      })
+      toast(f.password ? `${f.name || f.email} added. Share the password with them privately.` : `${f.email} added to ${project.key}`)
+      onDone(list)
+    } catch (e2) { setErr(e2.message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Invite to ${project.key}`} onClose={onClose} footer={
+      <>
+        <button className="btn btn-ghost" onClick={onBack}>Back</button>
+        <span className="grow" />
+        <button className="btn" form="inv" disabled={busy}>{busy ? 'Adding…' : 'Add to project'}</button>
+      </>
+    }>
+      <form id="inv" className="stack" onSubmit={submit}>
+        <Field label="Email"><input autoFocus type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
+        <p className="muted small" style={{ margin: 0 }}>If they don't have an account yet, fill in a name and temporary password and one is created for them.</p>
+        <Field label="Full name" hint="new accounts only"><input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Temporary password" hint="new accounts only · 8+ characters">
+          <input type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+        </Field>
+        <Field label="Role in this project">
+          <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={[{ value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' }]} />
+        </Field>
+        {err && <div className="error-box">{err}</div>}
+      </form>
     </Modal>
   )
 }

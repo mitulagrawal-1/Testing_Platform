@@ -239,13 +239,13 @@ export default function Run() {
                 <option value="none">Nobody</option>
               </select>
               {!run.team.length && <span className="small">Add people to the team first</span>}
-              <button className="btn btn-sm btn-ghost" onClick={async () => {
+              {can.canEdit && <button className="btn btn-sm btn-ghost" onClick={async () => {
                 const removable = data.items.filter((i) => selected.has(i.id) && !i.executedAt)
                 if (!removable.length) { toast('Only cases without a result can be removed', 'error'); return }
                 if (!(await confirm(`Remove ${removable.length} case${removable.length === 1 ? '' : 's'} from the run?`, 'Cases that already have a result are kept.', { ok: 'Remove' }))) return
                 await act(`/api/runs/${rid}/items/remove`, `${removable.length} removed`, { body: { ids: removable.map((i) => i.id) } })
                 setSelected(new Set())
-              }}>Remove from run</button>
+              }}>Remove from run</button>}
               <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setSelected(new Set())} aria-label="Clear selection">✕</button>
             </div>
           )}

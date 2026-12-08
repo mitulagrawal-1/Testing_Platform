@@ -169,9 +169,9 @@ export default function CasesTab({ project, onChange }) {
               <option value="">Move to…</option>
               {[...byId.values()].map((m) => <option key={m.id} value={m.id}>{modulePath(byId, m.id)}</option>)}
             </select>
-            {status === 'ACTIVE'
+            {isPM && (status === 'ACTIVE'
               ? <button className="btn btn-sm btn-ghost" onClick={() => bulk({ status: 'ARCHIVED' }, `${selected.size} archived`)}>Archive</button>
-              : <button className="btn btn-sm btn-ghost" onClick={() => bulk({ status: 'ACTIVE' }, `${selected.size} restored`)}>Restore</button>}
+              : <button className="btn btn-sm btn-ghost" onClick={() => bulk({ status: 'ACTIVE' }, `${selected.size} restored`)}>Restore</button>)}
             {isPM && (
               <button className="btn btn-sm btn-danger" onClick={async () => {
                 if (!(await confirm(`Delete ${selected.size} case${selected.size === 1 ? '' : 's'}?`, 'This cannot be undone. Cases that are used in runs are skipped; archive those instead.', { danger: true, ok: 'Delete' }))) return
@@ -450,15 +450,15 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
       <>
         <span className="muted small">Created by {c.createdBy?.name} · {fmtDateTime(c.createdAt)}</span>
         {!readOnly && <div className="row">
-          <Menu label="⋯" align="up-right" items={[
-            c.status === 'ACTIVE'
+          {isPM && <Menu label="⋯" align="up-right" items={[
+            (c.status === 'ACTIVE'
               ? { label: 'Archive', onClick: () => act(`/api/cases/${c.id}/archive`, `${c.key} archived`) }
-              : { label: 'Restore', onClick: () => act(`/api/cases/${c.id}/restore`, `${c.key} restored`) },
-            isPM && { label: c.usedInRuns ? 'Delete (used in runs: archive instead)' : 'Delete', danger: true, disabled: c.usedInRuns, onClick: async () => {
+              : { label: 'Restore', onClick: () => act(`/api/cases/${c.id}/restore`, `${c.key} restored`) }),
+            { label: c.usedInRuns ? 'Delete (used in runs: archive instead)' : 'Delete', danger: true, disabled: c.usedInRuns, onClick: async () => {
               if (!(await confirm(`Delete ${c.key}?`, 'This cannot be undone.', { danger: true, ok: 'Delete' }))) return
               try { await api(`/api/cases/${c.id}`, { method: 'DELETE' }); toast(`${c.key} deleted`); onDeleted() } catch (e) { toast(e.message, 'error') }
             } },
-          ]} />
+          ]} />}
           <button className="btn" onClick={startEdit} title="Shortcut: E">Edit <kbd style={{ background: 'rgba(255,255,255,.15)', color: '#fff', borderColor: 'rgba(255,255,255,.3)' }}>E</kbd></button>
         </div>}
       </>

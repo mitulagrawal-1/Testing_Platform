@@ -14,7 +14,7 @@ import Users from './pages/Users.jsx'
 import Account from './pages/Account.jsx'
 
 const AuthCtx = createContext(null)
-/** { user, isManager, logout } */
+/** { user, isAdmin (Super Admin), isManager (can create projects), logout } */
 export const useAuth = () => useContext(AuthCtx)
 
 const CrumbsCtx = createContext(() => {})
@@ -51,7 +51,7 @@ export default function App() {
   }
 
   return (
-    <AuthCtx.Provider value={{ user, setUser, isManager: user.role === 'TEST_MANAGER', logout }}>
+    <AuthCtx.Provider value={{ user, setUser, isAdmin: user.role === 'SUPER_ADMIN', isManager: user.role === 'SUPER_ADMIN' || user.role === 'TEST_MANAGER', logout }}>
       <Shell>
         <Routes>
           <Route path="/" element={<Dashboard />} />
@@ -59,7 +59,7 @@ export default function App() {
           <Route path="/projects/:pid/runs/new" element={<RunBuilder />} />
           <Route path="/projects/:pid/*" element={<Project />} />
           <Route path="/runs/:rid" element={<Run />} />
-          <Route path="/users" element={user.role === 'TEST_MANAGER' ? <Users /> : <Navigate to="/" />} />
+          <Route path="/users" element={user.role === 'SUPER_ADMIN' ? <Users /> : <Navigate to="/" />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
@@ -69,7 +69,7 @@ export default function App() {
 }
 
 function Shell({ children }) {
-  const { user, isManager, logout } = useAuth()
+  const { user, isAdmin, isManager, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const { data: projects, reload } = useApi('/api/projects')
@@ -124,7 +124,7 @@ function Shell({ children }) {
           <nav className="side-nav">
             <NavLink to="/" end><span className="ni"><Icon name="home" /></span>Dashboard</NavLink>
             <NavLink to="/projects" end><span className="ni"><Icon name="grid" /></span>Projects</NavLink>
-            {isManager && <NavLink to="/users"><span className="ni"><Icon name="users" /></span>People</NavLink>}
+            {isAdmin && <NavLink to="/users"><span className="ni"><Icon name="users" /></span>People</NavLink>}
           </nav>
           <div className="side-section">
             <div className="side-title">
@@ -183,7 +183,7 @@ function Shell({ children }) {
 /* ---------------- search / command palette ---------------- */
 
 function Palette({ projects, onClose }) {
-  const { isManager, logout } = useAuth()
+  const { isAdmin, isManager, logout } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
   const [q, setQ] = useState('')
@@ -207,7 +207,7 @@ function Palette({ projects, onClose }) {
     const go = (to) => () => navigate(to)
     out.push({ group: 'Go to', icon: 'home', label: 'Dashboard', run: go('/') })
     out.push({ group: 'Go to', icon: 'grid', label: 'Projects', run: go('/projects') })
-    if (isManager) out.push({ group: 'Go to', icon: 'users', label: 'People', run: go('/users') })
+    if (isAdmin) out.push({ group: 'Go to', icon: 'users', label: 'People', run: go('/users') })
     out.push({ group: 'Go to', icon: 'user', label: 'Account & password', run: go('/account') })
     if (isManager) out.push({ group: 'Actions', icon: 'plus', label: 'New project', run: go('/projects?new=1') })
     for (const p of projects.filter((x) => !x.archived)) {
@@ -238,7 +238,7 @@ function Palette({ projects, onClose }) {
     out.push({ group: 'Actions', icon: 'logout', label: 'Log out', run: logout })
     const order = ['Go to', 'Projects', 'Runs', 'Test cases', 'Actions']
     return out.sort((x, y) => order.indexOf(x.group) - order.indexOf(y.group))
-  }, [projects, isManager, navigate, logout, version]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [projects, isAdmin, isManager, navigate, logout, version]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
   const filtered = useMemo(() => {

@@ -3,7 +3,7 @@ import { api, useApi, fmtDate, ROLE_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import { Avatar, Empty, ErrorBox, Field, Icon, Menu, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
 
-/** Test Managers: create accounts, change global roles, reset passwords. */
+/** Super Admin only: create accounts, change roles, reset passwords. */
 export default function Users() {
   const { user } = useAuth()
   const toast = useToast()
@@ -15,6 +15,7 @@ export default function Users() {
 
   const list = (data || []).filter((u) => !q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase()))
   const managers = (data || []).filter((u) => u.role === 'TEST_MANAGER').length
+  const admins = (data || []).filter((u) => u.role === 'SUPER_ADMIN').length
 
   const setRole = async (u, role) => {
     const before = data
@@ -31,7 +32,7 @@ export default function Users() {
       <div className="page-head">
         <div>
           <h1>People</h1>
-          <p>{data ? `${data.length} people · ${managers} Test Manager${managers === 1 ? '' : 's'}` : 'Everyone who can sign in.'}</p>
+          <p>{data ? `${data.length} people · ${admins} Super Admin${admins === 1 ? '' : 's'} · ${managers} Test Manager${managers === 1 ? '' : 's'}` : 'Everyone who can sign in.'}</p>
         </div>
         <button className="btn" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Add person</button>
       </div>
@@ -47,9 +48,7 @@ export default function Users() {
                   <b>{u.name}</b>{u.id === user.id && <span className="muted"> (you)</span>}
                   <div className="muted small">{u.email} · added {fmtDate(u.createdAt)}</div>
                 </div>
-                <Segmented size="sm" value={u.role} disabled={u.id === user.id} onChange={(r) => setRole(u, r)} options={[
-                  { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Test Manager' },
-                ]} />
+                <Segmented size="sm" value={u.role} disabled={u.id === user.id} onChange={(r) => setRole(u, r)} options={ROLE_OPTIONS} />
                 <Menu items={[{ label: 'Reset password', onClick: () => setResetting(u) }]} />
               </div>
             ))}
@@ -57,13 +56,17 @@ export default function Users() {
         )}
       </section>
       <p className="muted small" style={{ marginTop: 12 }}>
-        Test Managers can create projects and act as manager in every project. Testers work in the projects they are added to.
+        Super Admins see every project and manage people. Test Managers create projects and run the ones they are added to. Testers work in their assigned projects and can't archive or delete.
       </p>
       {creating && <NewUser onClose={() => setCreating(false)} onDone={(u) => { setData((d) => [u, ...(d || [])]); setCreating(false) }} />}
       {resetting && <ResetPassword u={resetting} onClose={() => setResetting(null)} />}
     </>
   )
 }
+
+const ROLE_OPTIONS = [
+  { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Test Manager' }, { value: 'SUPER_ADMIN', label: 'Super Admin' },
+]
 
 function NewUser({ onClose, onDone }) {
   const toast = useToast()
@@ -89,7 +92,7 @@ function NewUser({ onClose, onDone }) {
           <input type="text" required minLength={8} autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </Field>
         <Field label="Role">
-          <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={[{ value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Test Manager' }]} />
+          <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={ROLE_OPTIONS} />
         </Field>
         {err && <div className="error-box">{err}</div>}
       </form>

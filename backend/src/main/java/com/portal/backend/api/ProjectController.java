@@ -37,9 +37,12 @@ public class ProjectController {
     private final TestRunRepo runs;
     private final TestRunItemRepo items;
     private final AppUserRepository users;
+    private final org.springframework.security.crypto.password.PasswordEncoder encoder;
 
     public ProjectController(Access access, ProjectRepo projects, ProjectMemberRepo members, ModuleRepo modules,
-                             TestCaseRepo cases, TestRunRepo runs, TestRunItemRepo items, AppUserRepository users) {
+                             TestCaseRepo cases, TestRunRepo runs, TestRunItemRepo items, AppUserRepository users,
+                             org.springframework.security.crypto.password.PasswordEncoder encoder) {
+        this.encoder = encoder;
         this.access = access;
         this.projects = projects;
         this.members = members;
@@ -69,7 +72,7 @@ public class ProjectController {
 
     @PostMapping
     @ResponseStatus(HttpStatus.CREATED)
-    @RequireRole(Role.TEST_MANAGER)
+    @RequireRole({Role.SUPER_ADMIN, Role.TEST_MANAGER})
     public Dto.ProjectSummary create(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me,
                                      @Valid @RequestBody CreateProject body) {
         String key = body.key().trim().toUpperCase();
@@ -104,38 +107,100 @@ public class ProjectController {
         return memberViews(id);
     }
 
-    /** Everyone who could be added to this project; for the project's Test Managers. */
+    /**
+     * People a project's Test Manager may add: a Super Admin sees everyone; a Test Manager sees the people
+     * on their other projects (anyone else is added by email, see /members/invite).
+     */
     @GetMapping("/{id}/candidates")
     @Transactional(readOnly = true)
     public List<com.portal.backend.auth.UserView> candidates(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         access.managedProject(me, id);
-        return users.findAllByOrderByCreatedAtDesc().stream().map(com.portal.backend.auth.UserView::of).toList();
+        List<AppUser> all = users.findAllByOrderByCreatedAtDesc();
+        if (!Access.isAdmin(me)) {
+            Set<Long> colleagues = colleagues(me);
+            all = all.stream().filter(u -> colleagues.contains(u.getId())).toList();
+        }
+        return all.stream().filter(u -> u.getRole() != Role.SUPER_ADMIN).map(com.portal.backend.auth.UserView::of).toList();
+    }
+
+    public record Invite(@NotBlank @jakarta.validation.constraints.Email @Size(max = 200) String email,
+                         @Size(max = 100) String name, @Size(max = 72) String password, @NotNull Role role) {}
+
+    /**
+     * Adds someone by email. If they have no account yet, one is created (name and an 8+ character
+     * password are then required) with the project role as its account role.
+     */
+    @PostMapping("/{id}/members/invite")
+    public List<Dto.Member> invite(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                                   @Valid @RequestBody Invite body) {
+        Project p = access.writableProject(me, id);
+        access.managedProject(me, id);
+        Role role = Access.projectRole(body.role());
+        String email = body.email().trim().toLowerCase();
+        AppUser u = users.findByEmailIgnoreCase(email).orElse(null);
+        if (u == null) {
+            String name = Access.required(body.name(), "Name");
+            if (body.password() == null || body.password().length() < 8) throw Access.bad("Give a temporary password of 8+ characters");
+            u = users.save(new AppUser(email, name, encoder.encode(body.password()), role));
+        }
+        if (members.findByProjectIdAndUserId(p.getId(), u.getId()).isEmpty()) {
+            members.save(new ProjectMember(p.getId(), u.getId(), role));
+        }
+        return memberViews(p.getId());
+    }
+
+    /** Only a Super Admin can change another Super Admin's place in a project. */
+    private void protectAdmin(AppUser me, Long userId) {
+        if (Access.isAdmin(me)) return;
+        users.findById(userId).filter(Access::isAdmin).ifPresent(u -> {
+            throw Access.bad("Super Admins manage every project; their role here can't be changed");
+        });
+    }
+
+    /** Everyone on any of my projects. */
+    private Set<Long> colleagues(AppUser me) {
+        Set<Long> out = new HashSet<>();
+        for (ProjectMember mine : members.findByUserId(me.getId())) {
+            members.findByProjectId(mine.getProjectId()).forEach(m -> out.add(m.getUserId()));
+        }
+        return out;
     }
 
     @PostMapping("/{id}/members")
     @ResponseStatus(HttpStatus.CREATED)
     public List<Dto.Member> addMember(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                       @Valid @RequestBody AddMember body) {
+        access.writableProject(me, id);
         access.managedProject(me, id);
+        Role role = Access.projectRole(body.role());
+        // Test Managers only see people from their own projects; anyone else is added by email.
+        if (!Access.isAdmin(me) && !colleagues(me).contains(body.userId())) throw Access.notFound("User");
         users.findById(body.userId()).orElseThrow(() -> Access.notFound("User"));
         var existing = members.findByProjectIdAndUserId(id, body.userId());
-        if (existing.isPresent()) existing.get().setRole(body.role());
-        else members.save(new ProjectMember(id, body.userId(), body.role()));
+        if (existing.isPresent()) existing.get().setRole(role);
+        else members.save(new ProjectMember(id, body.userId(), role));
         return memberViews(id);
     }
 
     @PutMapping("/{id}/members/{userId}")
     public List<Dto.Member> changeRole(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                        @PathVariable Long userId, @Valid @RequestBody ChangeRole body) {
+        access.writableProject(me, id);
         access.managedProject(me, id);
-        members.findByProjectIdAndUserId(id, userId).orElseThrow(() -> Access.notFound("Member")).setRole(body.role());
+        Role role = Access.projectRole(body.role());
+        if (userId.equals(me.getId()) && !Access.isAdmin(me) && role != Role.TEST_MANAGER) throw Access.bad("You can't remove your own manager role");
+        protectAdmin(me, userId);
+        members.findByProjectIdAndUserId(id, userId).orElseThrow(() -> Access.notFound("Member")).setRole(role);
         return memberViews(id);
     }
 
     @DeleteMapping("/{id}/members/{userId}")
     public List<Dto.Member> removeMember(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                          @PathVariable Long userId) {
+        access.writableProject(me, id);
         access.managedProject(me, id);
+        if (userId.equals(me.getId()) && !Access.isAdmin(me)) throw Access.bad("You can't remove yourself from the project");
+        protectAdmin(me, userId);
         members.findByProjectIdAndUserId(id, userId).ifPresent(members::delete);
         return memberViews(id);
     }
@@ -164,7 +229,7 @@ public class ProjectController {
         List<Long> pids = list.stream().map(Project::getId).toList();
 
         Map<Long, Role> myRoles = new HashMap<>();
-        if (me.getRole() != Role.TEST_MANAGER) {
+        if (!Access.isAdmin(me)) {
             members.findByUserId(me.getId()).forEach(m -> myRoles.put(m.getProjectId(), m.getRole()));
         }
         Map<Long, Long> moduleCounts = toCounts(modules.countPerProject(pids));
@@ -181,7 +246,7 @@ public class ProjectController {
                 .collect(Collectors.groupingBy(i -> runProject.get(i.getRunId()), Collectors.counting()));
 
         return list.stream().map(p -> new Dto.ProjectSummary(p.getId(), p.getKey(), p.getName(), p.getDescription(), p.isArchived(),
-                me.getRole() == Role.TEST_MANAGER ? Role.TEST_MANAGER : myRoles.get(p.getId()),
+                Access.isAdmin(me) ? Role.TEST_MANAGER : myRoles.get(p.getId()),
                 moduleCounts.getOrDefault(p.getId(), 0L), caseCounts.getOrDefault(p.getId(), 0L),
                 activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L))).toList();
     }

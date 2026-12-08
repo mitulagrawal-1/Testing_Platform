@@ -47,7 +47,7 @@ export default function Login({ onLogin }) {
       <section className="login-side">
         <form className="login-card" onSubmit={submit}>
           <h2>Welcome back</h2>
-          <p className="muted">Sign in as a Test Manager or Tester. Accounts are created by a Test Manager.</p>
+          <p className="muted">Sign in with the account your admin or Test Manager created for you.</p>
           <label className="field">
             <span className="field-label">Email</span>
             <input type="email" autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} required autoFocus />

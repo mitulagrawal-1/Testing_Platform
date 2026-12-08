@@ -15,7 +15,7 @@ import java.util.List;
 /** User management: Testing Managers only. */
 @RestController
 @RequestMapping("/api/users")
-@RequireRole(Role.TEST_MANAGER)
+@RequireRole(Role.SUPER_ADMIN)
 public class UserController {
 
     private final AppUserRepository users;
@@ -59,8 +59,8 @@ public class UserController {
         AppUser u = users.findById(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "User not found"));
         if (body.name() != null && !body.name().isBlank()) u.setName(body.name().trim());
         if (body.role() != null) {
-            if (u.getId().equals(me.getId()) && body.role() != Role.TEST_MANAGER) {
-                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can't remove your own manager role");
+            if (u.getId().equals(me.getId()) && body.role() != Role.SUPER_ADMIN) {
+                throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can't remove your own Super Admin role");
             }
             u.setRole(body.role());
         }

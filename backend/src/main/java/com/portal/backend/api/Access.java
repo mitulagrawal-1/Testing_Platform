@@ -59,7 +59,7 @@ public class Access {
 
     /** The user's role in the project, or empty if they can't see it. */
     public Optional<Role> roleIn(AppUser u, Long projectId) {
-        if (u.getRole() == Role.TEST_MANAGER) return Optional.of(Role.TEST_MANAGER);
+        if (u.getRole() == Role.SUPER_ADMIN) return Optional.of(Role.TEST_MANAGER);
         // One request often checks the same project several times; ask the database once.
         var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
         String key = "roleIn:" + u.getId() + ":" + projectId;
@@ -71,6 +71,16 @@ public class Access {
         Optional<Role> role = members.findByProjectIdAndUserId(projectId, u.getId()).map(m -> m.getRole());
         if (attrs != null) attrs.setAttribute(key, role, org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
         return role;
+    }
+
+    public static boolean isAdmin(AppUser u) {
+        return u.getRole() == Role.SUPER_ADMIN;
+    }
+
+    /** Project roles are only Test Manager or Tester. */
+    public static Role projectRole(Role r) {
+        if (r == null || r == Role.SUPER_ADMIN) throw bad("A project role is Test Manager or Tester");
+        return r;
     }
 
     public boolean isManager(AppUser u, Long projectId) {
@@ -117,7 +127,7 @@ public class Access {
 
     /** Projects the user can see. */
     public List<Project> visibleProjects(AppUser u) {
-        if (u.getRole() == Role.TEST_MANAGER) return projects.findAllByOrderByNameAsc();
+        if (u.getRole() == Role.SUPER_ADMIN) return projects.findAllByOrderByNameAsc();
         Set<Long> ids = members.findByUserId(u.getId()).stream().map(m -> m.getProjectId()).collect(Collectors.toSet());
         return projects.findAllById(ids).stream().sorted(Comparator.comparing(Project::getName)).toList();
     }

@@ -144,6 +144,7 @@ public class CaseController {
     public Dto.CaseDetail archive(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestCase c = access.testCase(me, id);
         access.writableProject(me, c.getProjectId());
+        if (!access.isManager(me, c.getProjectId())) throw Access.forbidden("Only a Test Manager can archive or restore test cases");
         c.setStatus(CaseStatus.ARCHIVED);
         c.touch();
         return detail(c);
@@ -153,6 +154,7 @@ public class CaseController {
     public Dto.CaseDetail restore(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestCase c = access.testCase(me, id);
         access.writableProject(me, c.getProjectId());
+        if (!access.isManager(me, c.getProjectId())) throw Access.forbidden("Only a Test Manager can archive or restore test cases");
         c.setStatus(CaseStatus.ACTIVE);
         c.touch();
         return detail(c);
@@ -174,6 +176,7 @@ public class CaseController {
     public Map<String, Object> bulk(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
                                     @Valid @RequestBody BulkBody body) {
         access.writableProject(me, pid);
+        if (body.status() != null && !access.isManager(me, pid)) throw Access.forbidden("Only a Test Manager can archive or restore test cases");
         if (body.moduleId() != null) checkModule(pid, body.moduleId());
         Set<String> remove = normalizeTags(body.removeTags());
         List<TestCase> list = cases.findAllById(body.caseIds());

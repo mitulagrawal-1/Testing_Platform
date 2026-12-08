@@ -166,6 +166,7 @@ public class RunController {
     public Map<String, Object> removeItems(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                            @Valid @RequestBody Ids body) {
         TestRun r = openRun(me, id);
+        requireCreatorOrManager(me, r);
         Set<Long> ids = new HashSet<>(body.ids());
         for (TestRunItem i : items.findByRunId(id)) {
             if (!ids.contains(i.getId())) continue;

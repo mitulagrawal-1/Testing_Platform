@@ -8,7 +8,7 @@ const TOKEN_KEY = 'tp_token'
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY))
 
-export const ROLE_LABELS = { TEST_MANAGER: 'Test Manager', TESTER: 'Tester' }
+export const ROLE_LABELS = { SUPER_ADMIN: 'Super Admin', TEST_MANAGER: 'Test Manager', TESTER: 'Tester' }
 
 export const PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 export const PRIORITY_LABELS = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }

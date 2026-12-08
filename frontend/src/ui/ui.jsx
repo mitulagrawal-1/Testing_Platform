@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { PRIORITY_LABELS, RESULT_LABELS, RUN_STATUS_LABELS, pct } from '../api.js'
+import { PRIORITY_LABELS, RESULT_LABELS, RUN_STATUS_LABELS, DEFECT_STATUS_LABELS, pct } from '../api.js'
 
 /* ---------- toasts ---------- */
 
@@ -171,6 +171,13 @@ export const ResultPill = ({ r }) => <span className={`pill res-${r?.toLowerCase
 
 export const RunStatus = ({ s }) => <span className={`pill run-${s?.toLowerCase()}`}>{RUN_STATUS_LABELS[s] || s}</span>
 
+export const DefectPill = ({ s }) => <span className={`pill ds-${s?.toLowerCase()}`}>{DEFECT_STATUS_LABELS[s] || s}</span>
+
+/** "Retest" / "Routine" badge for a run. */
+export const RunKind = ({ k }) => (k === 'RETEST'
+  ? <span className="kind-badge kind-retest"><Icon name="retest" size={12} />Retest</span>
+  : <span className="kind-badge">Routine</span>)
+
 export const TagChip = ({ name, onRemove, onClick, active }) => (
   <span className={`chip ${active ? 'chip-active' : ''} ${onClick ? 'chip-click' : ''}`} onClick={onClick}>
     #{name}
@@ -322,6 +329,9 @@ const P = {
   tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01',
   chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
   target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12h.01',
+  bug: 'M8 7V6a4 4 0 0 1 8 0v1M6 9h12v5a6 6 0 0 1-12 0zM12 13v7M3 13h3M18 13h3M4 8l2 2M20 8l-2 2M4 19l2.5-2M20 19l-2.5-2',
+  bell: 'M18 16V11a6 6 0 0 0-12 0v5l-2 2h16zM10 21h4',
+  retest: 'M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3M18 3v4h-4M6 21v-4h4',
 }
 export function Icon({ name, size = 17 }) {
   return (

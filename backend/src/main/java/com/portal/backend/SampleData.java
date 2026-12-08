@@ -88,7 +88,7 @@ public class SampleData implements ApplicationRunner {
     private AppUser ravi, priya, arjun, neha;
 
     private void seed() {
-        owner = users.findAll().stream().filter(u -> u.getRole() != Role.TESTER)
+        owner = users.findAll().stream().filter(u -> u.getRole() == Role.SUPER_ADMIN || u.getRole() == Role.TEST_MANAGER)
                 .min(Comparator.comparing(AppUser::getId)).orElse(null);
         if (owner == null) {
             log.warn("Sample data skipped: no Test Manager exists yet (set ADMIN_EMAIL / ADMIN_PASSWORD).");

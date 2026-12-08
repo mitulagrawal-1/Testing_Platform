@@ -45,6 +45,15 @@ public class Project {
         this.createdBy = createdBy;
     }
 
+    /** Null on rows created before defects existed. */
+    @Column(name = "defect_seq")
+    private Integer defectSeq;
+
+    public int nextDefectNumber() {
+        defectSeq = (defectSeq == null ? 0 : defectSeq) + 1;
+        return defectSeq;
+    }
+
     public int nextCaseNumber() {
         return ++caseSeq;
     }

@@ -1,16 +1,20 @@
 import { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { prefetch, useApi, fmtDate, pct } from '../api.js'
+import { prefetch, useApi, fmtDate, pct, PROJECT_ROLE_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
-  AvatarStack, Empty, ErrorBox, Icon, PriorityTag, ProgressBar, ResultPill, Ring, RunStatus, Skeleton,
+  AvatarStack, DefectPill, Empty, ErrorBox, Icon, PriorityTag, ProgressBar, ResultPill, Ring, RunKind, RunStatus, Skeleton,
 } from '../ui/ui.jsx'
+import { needsMe } from './Defects.jsx'
 
 export default function Dashboard() {
   const { user, isManager } = useAuth()
   const navigate = useNavigate()
   const { data, error, loading, reload } = useApi('/api/me/dashboard')
   const { data: projects } = useApi('/api/projects')
+  const { data: defects } = useApi('/api/me/defects')
+  const myDefects = (defects || []).filter((d) => needsMe(d, user))
+  const isDev = user.role === 'DEVELOPER'
   const [showAll, setShowAll] = useState(false)
   useCrumbs([{ label: 'Dashboard' }])
 
@@ -25,7 +29,7 @@ export default function Dashboard() {
   const groups = []
   for (const q of showAll ? queue : queue.slice(0, 10)) {
     let g = groups.find((x) => x.runId === q.runId)
-    if (!g) groups.push((g = { runId: q.runId, runName: q.runName, dueDate: q.dueDate, items: [] }))
+    if (!g) groups.push((g = { runId: q.runId, runName: q.runName, dueDate: q.dueDate, kind: q.runKind, items: [] }))
     g.items.push(q)
   }
 
@@ -34,7 +38,9 @@ export default function Dashboard() {
       <div className="page-head">
         <div>
           <h1>{greet}, {user.name.split(' ')[0]}</h1>
-          <p>{loading ? 'Loading your work…' : queue.length ? `${queue.length} case${queue.length === 1 ? ' is' : 's are'} waiting for you.` : 'You are all caught up.'}</p>
+          <p>{isDev
+            ? (defects ? (myDefects.length ? `${myDefects.length} defect${myDefects.length === 1 ? ' needs' : 's need'} your attention.` : 'No defects waiting for you.') : 'Loading your work…')
+            : loading ? 'Loading your work…' : queue.length ? `${queue.length} case${queue.length === 1 ? ' is' : 's are'} waiting for you.` : 'You are all caught up.'}</p>
         </div>
         {isManager && <button className="btn" onClick={() => navigate('/projects?new=1')}><Icon name="plus" size={15} /> New project</button>}
       </div>
@@ -54,6 +60,37 @@ export default function Dashboard() {
         </section>
       )}
 
+      {myDefects.length > 0 && (
+        <section className="card" style={{ marginBottom: 16 }}>
+          <div className="card-head">
+            <h3>{isDev ? 'Defects to fix' : 'Fixes waiting for your retest'}</h3>
+            <Link to="/defects" className="small">All defects →</Link>
+          </div>
+          <div className="list">
+            {myDefects.slice(0, 8).map((d) => (
+              <Link key={d.id} to={d.status === 'FIXED' && d.retestRunId && !isDev ? `/runs/${d.retestRunId}?item=${d.retestItemId}` : `/defects/${d.id}`} className="list-item"
+                    onMouseEnter={() => prefetch(`/api/defects/${d.id}`)}>
+                <span className="case-key">{d.key}</span>
+                <div className="grow" style={{ minWidth: 0 }}>
+                  <div className="case-title">{d.title}</div>
+                  <div className="muted small">{d.projectKey} · {d.caseKey}{isDev ? ` · from ${d.reportedBy?.name}` : d.assignee ? ` · fixed by ${d.assignee.name}` : ''}</div>
+                </div>
+                <PriorityTag p={d.severity} />
+                <DefectPill s={d.status} />
+                <span className="go"><Icon name="arrow" size={15} /></span>
+              </Link>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {isDev && defects && !myDefects.length && (
+        <section className="card" style={{ marginBottom: 16 }}>
+          <Empty icon="✓" title="No defects waiting for you">When a tester assigns you a defect, it shows up here and in your notifications.</Empty>
+        </section>
+      )}
+
+      {!isDev && <>
       <div className="stats">
         <Stat icon="folder" value={data?.projectCount} label="Projects" />
         <Stat icon="play" tone="info" value={data?.myRuns?.length} label="My active runs" />
@@ -69,7 +106,7 @@ export default function Dashboard() {
               {groups.map((g) => (
                 <div key={g.runId}>
                   <div className="mod-group" style={{ position: 'static' }}>
-                    <Link to={`/runs/${g.runId}`} style={{ color: 'inherit' }}>{g.runName}</Link>
+                    <span className="row" style={{ gap: 6 }}><Link to={`/runs/${g.runId}`} style={{ color: 'inherit' }}>{g.runName}</Link>{g.kind === 'RETEST' && <RunKind k="RETEST" />}</span>
                     <span>{g.dueDate ? `due ${fmtDate(g.dueDate)}` : ''}</span>
                   </div>
                   <div className="list">
@@ -107,7 +144,7 @@ export default function Dashboard() {
                     <div className="muted small">{r.projectKey} · {r.projectName}</div>
                     <b>{r.name}</b>
                   </div>
-                  <RunStatus s={r.status} />
+                  <span className="row" style={{ gap: 6 }}>{r.kind === 'RETEST' && <RunKind k="RETEST" />}<RunStatus s={r.status} /></span>
                 </div>
                 <ProgressBar counts={r.counts} />
                 <div className="row between small muted">
@@ -121,6 +158,7 @@ export default function Dashboard() {
           )}
         </section>
       </div>
+      </>}
 
       {projects && (
         <section className="section" style={{ marginTop: 26 }}>
@@ -161,7 +199,7 @@ export function ProjectCard({ p }) {
           onMouseEnter={() => { prefetch(`/api/projects/${p.id}`); prefetch(`/api/projects/${p.id}/cases?status=ALL`); prefetch(`/api/projects/${p.id}/modules`) }}>
       <div className="row between">
         <span className="pkey">{p.key}</span>
-        <span className={`badge-role ${p.myRole === 'TEST_MANAGER' ? 'mgr' : ''}`}>{p.myRole === 'TEST_MANAGER' ? 'Manager' : 'Tester'}</span>
+        <span className={`badge-role ${p.myRole === 'TEST_MANAGER' ? 'mgr' : p.myRole === 'DEVELOPER' ? 'dev' : ''}`}>{PROJECT_ROLE_LABELS[p.myRole] || 'Tester'}</span>
       </div>
       <div>
         <h3 style={{ fontSize: 16 }}>{p.name}{p.archived && <span className="muted small"> · archived</span>}</h3>
@@ -171,6 +209,7 @@ export function ProjectCard({ p }) {
         <span><b>{p.moduleCount}</b> modules</span>
         <span><b>{p.caseCount}</b> cases</span>
         <span><b>{p.activeRuns}</b> active runs</span>
+        {p.openDefects > 0 && <span style={{ color: 'var(--bad)' }}><b>{p.openDefects}</b> open defects</span>}
         {p.myOpen > 0 && <span style={{ color: 'var(--brand)', fontWeight: 600, marginLeft: 'auto' }}>{p.myOpen} for you →</span>}
       </div>
     </Link>

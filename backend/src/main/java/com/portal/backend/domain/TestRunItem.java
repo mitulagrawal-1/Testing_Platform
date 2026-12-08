@@ -62,6 +62,13 @@ public class TestRunItem {
     public Long getExecutedBy() { return executedBy; }
     public Instant getExecutedAt() { return executedAt; }
 
+    /** Puts the case back in the queue for another attempt (past attempts stay in the history). */
+    public void resetForRetest(Long assignee, int version) {
+        this.result = Enums.Result.UNTESTED;
+        this.assigneeId = assignee;
+        this.caseVersion = version;
+    }
+
     public void record(Enums.Result result, String comment, String bugLink, Long by) {
         this.result = result;
         this.comment = comment;

@@ -113,8 +113,7 @@ public class CaseController {
     @ResponseStatus(HttpStatus.CREATED)
     public Dto.CaseDetail create(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
                                  @Valid @RequestBody CaseBody body) {
-        Project p = access.project(me, pid);
-        if (p.isArchived()) throw Access.conflict("This project is archived");
+        Project p = access.writableProject(me, pid);
         checkModule(pid, body.moduleId());
         TestCase c = new TestCase(pid, body.moduleId(), p.nextCaseNumber(), me.getId());
         applyContent(c, body);

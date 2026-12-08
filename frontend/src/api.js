@@ -8,7 +8,14 @@ const TOKEN_KEY = 'tp_token'
 export const getToken = () => localStorage.getItem(TOKEN_KEY)
 export const setToken = (t) => (t ? localStorage.setItem(TOKEN_KEY, t) : localStorage.removeItem(TOKEN_KEY))
 
-export const ROLE_LABELS = { SUPER_ADMIN: 'Super Admin', TEST_MANAGER: 'Test Manager', TESTER: 'Tester' }
+export const ROLE_LABELS = { SUPER_ADMIN: 'Super Admin', TEST_MANAGER: 'Test Manager', TESTER: 'Tester', DEVELOPER: 'Developer' }
+/** Short role names for badges inside a project. */
+export const PROJECT_ROLE_LABELS = { TEST_MANAGER: 'Manager', TESTER: 'Tester', DEVELOPER: 'Developer' }
+
+export const DEFECT_STATUS_LABELS = {
+  OPEN: 'Open', IN_PROGRESS: 'In progress', FIXED: 'Ready for retest', REOPENED: 'Reopened', CLOSED: 'Closed',
+}
+export const RUN_KIND_LABELS = { ROUTINE: 'Routine', RETEST: 'Retest' }
 
 export const PRIORITIES = ['CRITICAL', 'HIGH', 'MEDIUM', 'LOW']
 export const PRIORITY_LABELS = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Medium', LOW: 'Low' }

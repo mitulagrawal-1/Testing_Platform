@@ -24,7 +24,8 @@ public final class Dto {
     public record Member(Long userId, String name, String email, Role role, Role globalRole) {}
 
     public record ProjectSummary(Long id, String key, String name, String description, boolean archived,
-                                 Role myRole, long moduleCount, long caseCount, long activeRuns, long myOpen) {}
+                                 Role myRole, long moduleCount, long caseCount, long activeRuns, long myOpen,
+                                 long openDefects) {}
 
     public record ModuleView(Long id, Long parentId, String name, String description, long caseCount) {}
 
@@ -64,7 +65,13 @@ public final class Dto {
 
     public record RunSummary(Long id, Long projectId, String projectKey, String projectName, String name,
                              String build, LocalDate dueDate, RunStatus status, UserRef createdBy,
-                             Instant createdAt, Instant closedAt, Counts counts, Counts mine, List<UserRef> team) {}
+                             Instant createdAt, Instant closedAt, Counts counts, Counts mine, List<UserRef> team,
+                             RunKind kind, Long parentRunId, String parentName) {}
+
+    public record DefectSummary(Long id, String key, Long projectId, String projectKey, String title, Priority severity,
+                                DefectStatus status, Long caseId, String caseKey, String caseTitle, Long runId,
+                                String runName, Long runItemId, Long retestRunId, Long retestItemId, UserRef reportedBy,
+                                UserRef assignee, Instant createdAt, Instant updatedAt) {}
 
     public record RunItemView(Long id, Long caseId, String caseKey, String title, Long moduleId, String moduleName,
                               Priority priority, String type, List<String> tags, int caseVersion,

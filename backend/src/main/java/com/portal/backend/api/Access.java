@@ -77,10 +77,14 @@ public class Access {
         return u.getRole() == Role.SUPER_ADMIN;
     }
 
-    /** Project roles are only Test Manager or Tester. */
+    /** Project roles are Test Manager, Tester or Developer. */
     public static Role projectRole(Role r) {
-        if (r == null || r == Role.SUPER_ADMIN) throw bad("A project role is Test Manager or Tester");
+        if (r == null || r == Role.SUPER_ADMIN) throw bad("A project role is Test Manager, Tester or Developer");
         return r;
+    }
+
+    public boolean isDeveloper(AppUser u, Long projectId) {
+        return roleIn(u, projectId).orElse(null) == Role.DEVELOPER;
     }
 
     public boolean isManager(AppUser u, Long projectId) {
@@ -94,10 +98,17 @@ public class Access {
         return p;
     }
 
-    /** A project the user can see and that is not archived (archived projects are read-only). */
-    public Project writableProject(AppUser u, Long projectId) {
+    /** A project the user can see and that is not archived. Developers may still work on its defects. */
+    public Project openProject(AppUser u, Long projectId) {
         Project p = project(u, projectId);
         if (p.isArchived()) throw conflict("This project is archived. Restore it in Settings to make changes");
+        return p;
+    }
+
+    /** A project whose cases and runs the user may change: not archived, and not as a developer. */
+    public Project writableProject(AppUser u, Long projectId) {
+        Project p = openProject(u, projectId);
+        if (isDeveloper(u, projectId)) throw forbidden("Developers can view test cases and runs but not change them");
         return p;
     }
 

@@ -38,10 +38,12 @@ public class ProjectController {
     private final TestRunItemRepo items;
     private final AppUserRepository users;
     private final org.springframework.security.crypto.password.PasswordEncoder encoder;
+    private final DefectRepo defects;
 
     public ProjectController(Access access, ProjectRepo projects, ProjectMemberRepo members, ModuleRepo modules,
                              TestCaseRepo cases, TestRunRepo runs, TestRunItemRepo items, AppUserRepository users,
-                             org.springframework.security.crypto.password.PasswordEncoder encoder) {
+                             org.springframework.security.crypto.password.PasswordEncoder encoder, DefectRepo defects) {
+        this.defects = defects;
         this.encoder = encoder;
         this.access = access;
         this.projects = projects;
@@ -120,7 +122,9 @@ public class ProjectController {
             Set<Long> colleagues = colleagues(me);
             all = all.stream().filter(u -> colleagues.contains(u.getId())).toList();
         }
-        return all.stream().filter(u -> u.getRole() != Role.SUPER_ADMIN).map(com.portal.backend.auth.UserView::of).toList();
+        return all.stream().filter(u -> u.getRole() != Role.SUPER_ADMIN)
+                .filter(u -> Access.isAdmin(me) || u.getRole() != Role.DEVELOPER)
+                .map(com.portal.backend.auth.UserView::of).toList();
     }
 
     public record Invite(@NotBlank @jakarta.validation.constraints.Email @Size(max = 200) String email,
@@ -139,10 +143,12 @@ public class ProjectController {
         String email = body.email().trim().toLowerCase();
         AppUser u = users.findByEmailIgnoreCase(email).orElse(null);
         if (u == null) {
+            if (role == Role.DEVELOPER && !Access.isAdmin(me)) throw Access.forbidden("Only a Super Admin can add developers");
             String name = Access.required(body.name(), "Name");
             if (body.password() == null || body.password().length() < 8) throw Access.bad("Give a temporary password of 8+ characters");
             u = users.save(new AppUser(email, name, encoder.encode(body.password()), role));
         }
+        role = memberRole(me, u, role);
         if (members.findByProjectIdAndUserId(p.getId(), u.getId()).isEmpty()) {
             members.save(new ProjectMember(p.getId(), u.getId(), role));
         }
@@ -155,6 +161,19 @@ public class ProjectController {
         users.findById(userId).filter(Access::isAdmin).ifPresent(u -> {
             throw Access.bad("Super Admins manage every project; their role here can't be changed");
         });
+    }
+
+    /**
+     * The role a person gets on a project: developer accounts are always developers (and only a Super Admin
+     * may add them); everyone else is a Test Manager or Tester there.
+     */
+    private Role memberRole(AppUser me, AppUser target, Role requested) {
+        if (target.getRole() == Role.DEVELOPER) {
+            if (!Access.isAdmin(me)) throw Access.forbidden("Only a Super Admin can add developers to a project");
+            return Role.DEVELOPER;
+        }
+        if (requested == Role.DEVELOPER) throw Access.bad("Only developer accounts can be developers on a project. Change their account role on the People page first");
+        return requested;
     }
 
     /** Everyone on any of my projects. */
@@ -172,10 +191,10 @@ public class ProjectController {
                                       @Valid @RequestBody AddMember body) {
         access.writableProject(me, id);
         access.managedProject(me, id);
-        Role role = Access.projectRole(body.role());
         // Test Managers only see people from their own projects; anyone else is added by email.
         if (!Access.isAdmin(me) && !colleagues(me).contains(body.userId())) throw Access.notFound("User");
-        users.findById(body.userId()).orElseThrow(() -> Access.notFound("User"));
+        AppUser target = users.findById(body.userId()).orElseThrow(() -> Access.notFound("User"));
+        Role role = memberRole(me, target, Access.projectRole(body.role()));
         var existing = members.findByProjectIdAndUserId(id, body.userId());
         if (existing.isPresent()) existing.get().setRole(role);
         else members.save(new ProjectMember(id, body.userId(), role));
@@ -189,6 +208,8 @@ public class ProjectController {
         access.managedProject(me, id);
         Role role = Access.projectRole(body.role());
         if (userId.equals(me.getId()) && !Access.isAdmin(me) && role != Role.TEST_MANAGER) throw Access.bad("You can't remove your own manager role");
+        AppUser target = users.findById(userId).orElseThrow(() -> Access.notFound("Member"));
+        if (target.getRole() == Role.DEVELOPER || role == Role.DEVELOPER) throw Access.bad("Developer accounts are always developers on their projects");
         protectAdmin(me, userId);
         members.findByProjectIdAndUserId(id, userId).orElseThrow(() -> Access.notFound("Member")).setRole(role);
         return memberViews(id);
@@ -244,11 +265,13 @@ public class ProjectController {
                 .filter(i -> me.getId().equals(i.getAssigneeId()))
                 .filter(i -> i.getResult() == Result.UNTESTED || i.getResult() == Result.RETEST)
                 .collect(Collectors.groupingBy(i -> runProject.get(i.getRunId()), Collectors.counting()));
+        Map<Long, Long> openDefects = toCounts(defects.openPerProject(pids));
 
         return list.stream().map(p -> new Dto.ProjectSummary(p.getId(), p.getKey(), p.getName(), p.getDescription(), p.isArchived(),
                 Access.isAdmin(me) ? Role.TEST_MANAGER : myRoles.get(p.getId()),
                 moduleCounts.getOrDefault(p.getId(), 0L), caseCounts.getOrDefault(p.getId(), 0L),
-                activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L))).toList();
+                activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L),
+                openDefects.getOrDefault(p.getId(), 0L))).toList();
     }
 
     private static Map<Long, Long> toCounts(List<Object[]> rows) {

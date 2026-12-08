@@ -21,8 +21,11 @@ public class UserController {
     private final AppUserRepository users;
     private final PasswordEncoder encoder;
     private final AuthInterceptor auth;
+    private final com.portal.backend.domain.Repos.ProjectMemberRepo members;
 
-    public UserController(AppUserRepository users, PasswordEncoder encoder, AuthInterceptor auth) {
+    public UserController(AppUserRepository users, PasswordEncoder encoder, AuthInterceptor auth,
+                          com.portal.backend.domain.Repos.ProjectMemberRepo members) {
+        this.members = members;
         this.auth = auth;
         this.users = users;
         this.encoder = encoder;
@@ -62,7 +65,14 @@ public class UserController {
             if (u.getId().equals(me.getId()) && body.role() != Role.SUPER_ADMIN) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "You can't remove your own Super Admin role");
             }
+            Role before = u.getRole();
             u.setRole(body.role());
+            // A developer is a developer on every project they are on; leaving that role makes them a tester there.
+            if ((before == Role.DEVELOPER) != (body.role() == Role.DEVELOPER)) {
+                var mine = members.findByUserId(u.getId());
+                mine.forEach(m -> m.setRole(body.role() == Role.DEVELOPER ? Role.DEVELOPER : Role.TESTER));
+                members.saveAll(mine);
+            }
         }
         if (body.password() != null) u.setPasswordHash(encoder.encode(body.password()));
         UserView saved = UserView.of(users.save(u));

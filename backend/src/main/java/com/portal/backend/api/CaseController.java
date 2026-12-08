@@ -129,6 +129,7 @@ public class CaseController {
     public Dto.CaseDetail update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                  @Valid @RequestBody CaseBody body) {
         TestCase c = access.testCase(me, id);
+        access.writableProject(me, c.getProjectId());
         checkModule(c.getProjectId(), body.moduleId());
         String before = fingerprint(c);
         applyContent(c, body);
@@ -142,6 +143,7 @@ public class CaseController {
     @PostMapping("/cases/{id}/archive")
     public Dto.CaseDetail archive(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestCase c = access.testCase(me, id);
+        access.writableProject(me, c.getProjectId());
         c.setStatus(CaseStatus.ARCHIVED);
         c.touch();
         return detail(c);
@@ -150,6 +152,7 @@ public class CaseController {
     @PostMapping("/cases/{id}/restore")
     public Dto.CaseDetail restore(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestCase c = access.testCase(me, id);
+        access.writableProject(me, c.getProjectId());
         c.setStatus(CaseStatus.ACTIVE);
         c.touch();
         return detail(c);
@@ -160,6 +163,7 @@ public class CaseController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestCase c = access.testCase(me, id);
+        access.writableProject(me, c.getProjectId());
         if (!access.isManager(me, c.getProjectId())) throw Access.forbidden("Only a Test Manager can delete test cases. Archive it instead");
         if (runItems.existsByTestCaseId(id)) throw Access.conflict("This case is used in runs. Archive it instead, so run history stays intact");
         versions.deleteByTestCaseId(id);
@@ -169,7 +173,7 @@ public class CaseController {
     @PostMapping("/projects/{pid}/cases/bulk")
     public Map<String, Object> bulk(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
                                     @Valid @RequestBody BulkBody body) {
-        access.project(me, pid);
+        access.writableProject(me, pid);
         if (body.moduleId() != null) checkModule(pid, body.moduleId());
         Set<String> remove = normalizeTags(body.removeTags());
         List<TestCase> list = cases.findAllById(body.caseIds());

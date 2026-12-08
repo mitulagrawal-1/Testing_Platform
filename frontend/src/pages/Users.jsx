@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { api, useApi, fmtDate, ROLE_LABELS } from '../api.js'
-import { useAuth } from '../App.jsx'
-import { Avatar, ErrorBox, Field, Menu, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
+import { useAuth, useCrumbs } from '../App.jsx'
+import { Avatar, Empty, ErrorBox, Field, Icon, Menu, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
 
 /** Test Managers: create accounts, change global roles, reset passwords. */
 export default function Users() {
@@ -11,16 +11,19 @@ export default function Users() {
   const [creating, setCreating] = useState(false)
   const [resetting, setResetting] = useState(null)
   const [q, setQ] = useState('')
+  useCrumbs([{ label: 'People' }])
 
   const list = (data || []).filter((u) => !q || `${u.name} ${u.email}`.toLowerCase().includes(q.toLowerCase()))
   const managers = (data || []).filter((u) => u.role === 'TEST_MANAGER').length
 
   const setRole = async (u, role) => {
+    const before = data
+    setData(data.map((x) => (x.id === u.id ? { ...x, role } : x)))
     try {
       const saved = await api(`/api/users/${u.id}`, { method: 'PUT', body: { role } })
-      setData(data.map((x) => (x.id === u.id ? saved : x)))
+      setData((d) => d.map((x) => (x.id === u.id ? saved : x)))
       toast(`${u.name} is now a ${ROLE_LABELS[role]}`)
-    } catch (e) { toast(e.message, 'error') }
+    } catch (e) { setData(before); toast(e.message, 'error') }
   }
 
   return (
@@ -30,12 +33,12 @@ export default function Users() {
           <h1>People</h1>
           <p>{data ? `${data.length} people · ${managers} Test Manager${managers === 1 ? '' : 's'}` : 'Everyone who can sign in.'}</p>
         </div>
-        <button className="btn" onClick={() => setCreating(true)}>+ Add person</button>
+        <button className="btn" onClick={() => setCreating(true)}><Icon name="plus" size={15} /> Add person</button>
       </div>
       <section className="card">
         <div className="toolbar"><div className="search"><input placeholder="Search people" value={q} onChange={(e) => setQ(e.target.value)} /></div></div>
         <ErrorBox error={error} onRetry={reload} />
-        {loading && !data ? <Skeleton rows={5} /> : (
+        {loading ? <Skeleton rows={5} /> : list.length === 0 ? <Empty icon="☺" title="Nobody matches" /> : (
           <div className="list">
             {list.map((u) => (
               <div key={u.id} className="list-item">
@@ -44,7 +47,7 @@ export default function Users() {
                   <b>{u.name}</b>{u.id === user.id && <span className="muted"> (you)</span>}
                   <div className="muted small">{u.email} · added {fmtDate(u.createdAt)}</div>
                 </div>
-                <Segmented size="sm" value={u.role} onChange={(r) => u.id !== user.id && setRole(u, r)} options={[
+                <Segmented size="sm" value={u.role} disabled={u.id === user.id} onChange={(r) => setRole(u, r)} options={[
                   { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Test Manager' },
                 ]} />
                 <Menu items={[{ label: 'Reset password', onClick: () => setResetting(u) }]} />
@@ -56,7 +59,7 @@ export default function Users() {
       <p className="muted small" style={{ marginTop: 12 }}>
         Test Managers can create projects and act as manager in every project. Testers work in the projects they are added to.
       </p>
-      {creating && <NewUser onClose={() => setCreating(false)} onDone={(u) => { setData([u, ...(data || [])]); setCreating(false) }} />}
+      {creating && <NewUser onClose={() => setCreating(false)} onDone={(u) => { setData((d) => [u, ...(d || [])]); setCreating(false) }} />}
       {resetting && <ResetPassword u={resetting} onClose={() => setResetting(null)} />}
     </>
   )
@@ -72,7 +75,7 @@ function NewUser({ onClose, onDone }) {
     setBusy(true)
     setErr(null)
     try {
-      const u = await api('/api/users', { method: 'POST', body: f })
+      const u = await api('/api/users', { method: 'POST', body: { ...f, name: f.name.trim(), email: f.email.trim() } })
       toast(`${u.name} added. Share the password with them privately.`)
       onDone(u)
     } catch (e2) { setErr(e2.message); setBusy(false) }
@@ -82,7 +85,7 @@ function NewUser({ onClose, onDone }) {
       <form id="nu" className="stack" onSubmit={submit}>
         <Field label="Full name"><input autoFocus required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Email"><input type="email" required value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
-        <Field label="Temporary password" hint="8+ characters; they can change it under Account">
+        <Field label="Temporary password" hint="8+ characters; they can change it under Account" error={f.password && f.password.length < 8 ? `${8 - f.password.length} more character${8 - f.password.length === 1 ? '' : 's'}` : null}>
           <input type="text" required minLength={8} autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </Field>
         <Field label="Role">

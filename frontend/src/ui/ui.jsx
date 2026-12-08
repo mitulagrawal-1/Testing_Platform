@@ -9,10 +9,11 @@ export const useToast = () => useContext(ToastCtx)
 
 export function ToastProvider({ children }) {
   const [toasts, setToasts] = useState([])
-  const push = useCallback((message, kind = 'ok') => {
+  /** toast(message, 'ok' | 'error', { label, onClick }) — the optional action shows as a button. */
+  const push = useCallback((message, kind = 'ok', action = null) => {
     const id = Math.random()
-    setToasts((t) => [...t, { id, message, kind }])
-    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 5000 : 2800)
+    setToasts((t) => [...t.slice(-3), { id, message, kind, action }])
+    setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), kind === 'error' ? 6000 : action ? 6000 : 2800)
   }, [])
   return (
     <ToastCtx.Provider value={push}>
@@ -20,8 +21,11 @@ export function ToastProvider({ children }) {
       <div className="toasts" role="status">
         {toasts.map((t) => (
           <div key={t.id} className={`toast toast-${t.kind}`}>
-            <span>{t.kind === 'error' ? '⚠' : '✓'}</span>
-            {t.message}
+            <span className="toast-ic">{t.kind === 'error' ? '!' : '✓'}</span>
+            <span>{t.message}</span>
+            {t.action && (
+              <button onClick={() => { setToasts((x) => x.filter((y) => y.id !== t.id)); t.action.onClick() }}>{t.action.label}</button>
+            )}
           </div>
         ))}
       </div>
@@ -31,12 +35,22 @@ export function ToastProvider({ children }) {
 
 /* ---------- overlays ---------- */
 
+// Escape closes only the top-most overlay (a confirm over a drawer closes the confirm).
+const overlayStack = []
 function useEscape(onClose) {
+  const ref = useRef(onClose)
+  ref.current = onClose
   useEffect(() => {
-    const h = (e) => e.key === 'Escape' && onClose?.()
+    const me = {}
+    overlayStack.push(me)
+    const h = (e) => {
+      if (e.key !== 'Escape' || overlayStack[overlayStack.length - 1] !== me) return
+      e.preventDefault()
+      ref.current?.()
+    }
     window.addEventListener('keydown', h)
-    return () => window.removeEventListener('keydown', h)
-  }, [onClose])
+    return () => { window.removeEventListener('keydown', h); overlayStack.splice(overlayStack.indexOf(me), 1) }
+  }, [])
 }
 
 export function Modal({ title, onClose, children, footer, wide }) {
@@ -187,12 +201,12 @@ export function ProgressBar({ counts, height = 8, showLegend = false }) {
 }
 
 /** Segmented control: options = [{value, label}] */
-export function Segmented({ value, onChange, options, size }) {
+export function Segmented({ value, onChange, options, size, disabled }) {
   return (
     <div className={`seg ${size === 'sm' ? 'seg-sm' : ''}`} role="radiogroup">
       {options.map((o) => (
         <button type="button" key={o.value} role="radio" aria-checked={value === o.value}
-                className={value === o.value ? 'on' : ''} onClick={() => onChange(o.value)}>
+                className={value === o.value ? 'on' : ''} disabled={disabled} onClick={() => value !== o.value && onChange(o.value)}>
           {o.label}
         </button>
       ))}
@@ -235,21 +249,23 @@ export function TagInput({ value, onChange, suggestions = [], placeholder = 'Add
 }
 
 /** Small dropdown menu: <Menu label="…" items={[{label, onClick, danger}]} /> */
-export function Menu({ label = '⋯', items, align = 'right' }) {
+export function Menu({ label = '⋯', items, align = 'right', button }) {
   const [open, setOpen] = useState(false)
   const ref = useRef(null)
   useEffect(() => {
     if (!open) return
     const h = (e) => !ref.current?.contains(e.target) && setOpen(false)
+    const k = (e) => e.key === 'Escape' && (e.stopPropagation(), setOpen(false))
     document.addEventListener('mousedown', h)
-    return () => document.removeEventListener('mousedown', h)
+    window.addEventListener('keydown', k, true)
+    return () => { document.removeEventListener('mousedown', h); window.removeEventListener('keydown', k, true) }
   }, [open])
   return (
     <div className="menu" ref={ref}>
-      <button type="button" className="icon-btn" onClick={(e) => { e.stopPropagation(); setOpen(!open) }} aria-haspopup="menu">{label}</button>
+      <button type="button" className={button || 'icon-btn'} onClick={(e) => { e.stopPropagation(); setOpen(!open) }} aria-haspopup="menu" aria-expanded={open} aria-label={typeof label === 'string' && label.length < 3 ? 'More actions' : undefined}>{label}</button>
       {open && (
         <div className={`menu-list menu-${align}`} role="menu">
-          {items.filter(Boolean).map((it) => (
+          {items.filter(Boolean).map((it, i) => it === '-' ? <hr key={`s${i}`} /> : (
             <button type="button" key={it.label} role="menuitem" className={it.danger ? 'danger' : ''} disabled={it.disabled}
                     onClick={(e) => { e.stopPropagation(); setOpen(false); it.onClick() }}>
               {it.label}
@@ -268,5 +284,49 @@ export function Field({ label, hint, children, error }) {
       {children}
       {error && <span className="field-error">{error}</span>}
     </label>
+  )
+}
+
+/** Circular progress: value 0..1 */
+export function Ring({ value = 0, size = 64, stroke = 7, color = 'var(--brand)', label, sub }) {
+  const r = (size - stroke) / 2
+  const c = 2 * Math.PI * r
+  return (
+    <div className="ring" style={{ width: size, height: size }}>
+      <svg width={size} height={size}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#eceef4" strokeWidth={stroke} />
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={color} strokeWidth={stroke} strokeLinecap="round"
+                strokeDasharray={`${Math.max(0, Math.min(1, value)) * c} ${c}`} />
+      </svg>
+      {label != null && <div className="ring-label"><b>{label}</b>{sub && <span>{sub}</span>}</div>}
+    </div>
+  )
+}
+
+/* ---------- icons (inline SVG, stroke = currentColor) ---------- */
+const P = {
+  home: 'M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6h-6v6H4a1 1 0 0 1-1-1z',
+  grid: 'M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z',
+  users: 'M16 19v-1a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v1M9 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M22 19v-1a4 4 0 0 0-3-3.87M16 3.13a3.5 3.5 0 0 1 0 6.75',
+  search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14M21 21l-4.3-4.3',
+  play: 'M7 4.5v15l12-7.5z',
+  plus: 'M12 5v14M5 12h14',
+  check: 'M5 12.5l4.5 4.5L19 7',
+  list: 'M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01',
+  folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+  clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2',
+  user: 'M20 21v-1a5 5 0 0 0-5-5H9a5 5 0 0 0-5 5v1M12 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8',
+  logout: 'M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H3',
+  arrow: 'M5 12h14M13 6l6 6-6 6',
+  menu: 'M4 6h16M4 12h16M4 18h16',
+  tag: 'M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9zM7.5 7.5h.01',
+  chart: 'M4 20V10M10 20V4M16 20v-7M22 20H2',
+  target: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 16a4 4 0 1 0 0-8 4 4 0 0 0 0 8M12 12h.01',
+}
+export function Icon({ name, size = 17 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d={P[name]} />
+    </svg>
   )
 }

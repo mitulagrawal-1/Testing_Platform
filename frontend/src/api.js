@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useReducer, useState } from 'react'
 
 // Set VITE_API_URL in Vercel, e.g. https://testing-portal-api.onrender.com
 export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8080'
@@ -27,6 +27,19 @@ export const RUN_STATUS_LABELS = { NOT_STARTED: 'Not started', IN_PROGRESS: 'In 
 // Fired when the server says the login is no longer valid, so the app can show the login page.
 export const AUTH_EXPIRED = 'tp-auth-expired'
 
+/* ---------- activity indicator: how many requests are in flight ---------- */
+
+let pending = 0
+const pendingListeners = new Set()
+const setPending = (d) => { pending += d; pendingListeners.forEach((f) => f(pending)) }
+
+/** Number of API requests currently running (drives the top progress bar). */
+export function usePending() {
+  const [n, setN] = useState(pending)
+  useEffect(() => { pendingListeners.add(setN); return () => pendingListeners.delete(setN) }, [])
+  return n
+}
+
 /** fetch() against the backend with the login token attached; throws Error(message) on failure. */
 export async function api(path, { method = 'GET', body } = {}) {
   const headers = {}
@@ -34,50 +47,115 @@ export async function api(path, { method = 'GET', body } = {}) {
   if (token) headers.Authorization = `Bearer ${token}`
   if (body !== undefined) headers['Content-Type'] = 'application/json'
 
-  let res
+  setPending(1)
   try {
-    res = await fetch(`${API_URL}${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    })
-  } catch {
-    throw new Error('Cannot reach the server. It may be waking up: try again in a few seconds.')
-  }
-
-  const data = res.status === 204 ? null : await res.json().catch(() => null)
-  if (!res.ok) {
-    if (res.status === 401 && path !== '/api/auth/login') {
-      setToken(null)
-      window.dispatchEvent(new Event(AUTH_EXPIRED))
+    let res
+    try {
+      res = await fetch(`${API_URL}${path}`, {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      })
+    } catch {
+      throw new Error('Cannot reach the server. It may be waking up: try again in a few seconds.')
     }
-    const err = new Error(data?.error || `Request failed (${res.status})`)
-    err.status = res.status
-    throw err
+
+    const data = res.status === 204 ? null : await res.json().catch(() => null)
+    if (!res.ok) {
+      if (res.status === 401 && path !== '/api/auth/login') {
+        setToken(null)
+        window.dispatchEvent(new Event(AUTH_EXPIRED))
+      }
+      const err = new Error(data?.error || `Request failed (${res.status})`)
+      err.status = res.status
+      throw err
+    }
+    return data
+  } finally {
+    setPending(-1)
   }
-  return data
 }
 
-/** Loads `path` and keeps it fresh: { data, error, loading, reload, setData }. Pass null to skip. */
+/* ---------- shared cache ----------
+ * Last response per GET path. Every component showing a path reads the same entry, so a change
+ * made in one place (sidebar, dashboard, page) shows everywhere at once. Pages render cached data
+ * instantly and refresh in the background (stale-while-revalidate).
+ */
+const cache = new Map()
+const inflight = new Map()
+const listeners = new Map() // path -> Set(callback)
+
+function notify(path) { listeners.get(path)?.forEach((f) => f()) }
+
+/** Replaces a cached response and updates every component showing it. */
+export function setCached(path, data) {
+  cache.set(path, data)
+  notify(path)
+}
+
+export const peek = (path) => cache.get(path)
+
+/** Every cached [path, data] pair (used by the search palette). */
+export const cachedEntries = () => [...cache.entries()]
+
+export const clearCache = () => { cache.clear(); inflight.clear(); listeners.forEach((_, p) => notify(p)) }
+
+function fetchShared(path) {
+  if (!inflight.has(path)) {
+    inflight.set(path, api(path)
+      .then((d) => { setCached(path, d); return d })
+      .finally(() => inflight.delete(path)))
+  }
+  return inflight.get(path)
+}
+
+/** Warms the cache for a page the user is likely to open next (e.g. on hover). */
+export function prefetch(path) {
+  if (!cache.has(path) && !inflight.has(path) && getToken()) fetchShared(path).catch(() => {})
+}
+
+/** Re-fetches cached paths that start with `prefix` and are on screen; others refresh when next opened. */
+export function refresh(prefix) {
+  for (const path of [...cache.keys()]) {
+    if (!path.startsWith(prefix)) continue
+    if (listeners.get(path)?.size) fetchShared(path).catch(() => {})
+    else cache.delete(path)
+  }
+}
+
+/**
+ * Loads `path` and keeps it fresh: { data, error, loading, reload, setData }. Pass null to skip.
+ * `loading` is true only while there is nothing to show yet.
+ */
 export function useApi(path) {
-  const [data, setData] = useState(null)
-  const [error, setError] = useState(null)
-  const [loading, setLoading] = useState(!!path)
-  const latest = useRef(path)
-  latest.current = path
+  const [, rerender] = useReducer((x) => x + 1, 0)
+  const [err, setErr] = useState(null) // { path, error }
+
+  useEffect(() => {
+    if (!path) return undefined
+    if (!listeners.has(path)) listeners.set(path, new Set())
+    const set = listeners.get(path)
+    set.add(rerender)
+    return () => set.delete(rerender)
+  }, [path])
 
   const reload = useCallback(() => {
     if (!path) return Promise.resolve()
-    setLoading(true)
-    return api(path)
-      .then((d) => { if (latest.current === path) { setData(d); setError(null) } })
-      .catch((e) => { if (latest.current === path) setError(e) })
-      .finally(() => { if (latest.current === path) setLoading(false) })
+    return fetchShared(path)
+      .then(() => setErr((e) => (e?.path === path ? null : e)))
+      .catch((error) => setErr({ path, error }))
   }, [path])
 
   useEffect(() => { reload() }, [reload])
 
-  return { data, error, loading, reload, setData }
+  const setData = useCallback((v) => {
+    if (!path) return
+    setCached(path, typeof v === 'function' ? v(cache.get(path) ?? null) : v)
+  }, [path])
+
+  const data = path ? cache.get(path) ?? null : null
+  const error = err?.path === path ? err.error : null
+  return { data, error, loading: !!path && data == null && !error, reload, setData }
 }
 
 export const pct = (n, total) => (total ? Math.round((n * 100) / total) : 0)

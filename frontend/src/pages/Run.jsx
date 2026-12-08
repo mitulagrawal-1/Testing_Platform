@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, useApi, fmtDate, fmtDateTime, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
-import { useAuth } from '../App.jsx'
+import { api, prefetch, refresh, useApi, fmtDate, fmtDateTime, pct, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
+import { useAuth, useCrumbs } from '../App.jsx'
 import {
-  Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Menu, Modal, PriorityTag, ProgressBar, ResultPill, RunStatus,
+  Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ProgressBar, ResultPill, Ring, RunStatus,
   Segmented, Skeleton, Spinner, TagChip, useConfirm, useToast,
 } from '../ui/ui.jsx'
 import { StepsView } from './CasesTab.jsx'
@@ -26,6 +26,25 @@ export default function Run() {
   const [selected, setSelected] = useState(new Set())
   const [editing, setEditing] = useState(false)
   const [adding, setAdding] = useState(false)
+
+  useCrumbs(data ? [
+    { label: 'Projects', to: '/projects' },
+    { label: data.run.projectName, to: `/projects/${data.run.projectId}/runs` },
+    { label: data.run.name },
+  ] : [{ label: 'Projects', to: '/projects' }, { label: '…' }])
+
+  // After results are saved, refresh the run (and the lists that show its progress) once things go quiet,
+  // instead of after every single save.
+  const quiet = useRef(null)
+  const syncSoon = useCallback(() => {
+    clearTimeout(quiet.current)
+    quiet.current = setTimeout(() => {
+      reload()
+      refresh('/api/me/dashboard')
+      refresh('/api/projects')
+    }, 1500)
+  }, [reload])
+  useEffect(() => () => clearTimeout(quiet.current), [])
 
   const itemId = params.get('item') ? Number(params.get('item')) : null
   const assigning = params.get('assign') === '1'
@@ -53,52 +72,89 @@ export default function Run() {
   const { run, permissions: can } = data
   const mine = run.mine
   const act = async (path, msg, opts = {}) => {
-    try { setData(await api(path, { method: 'POST', ...opts })); toast(msg) } catch (e) { toast(e.message, 'error') }
+    try {
+      setData(await api(path, { method: 'POST', ...opts }))
+      toast(msg)
+      refresh('/api/me/dashboard')
+      refresh('/api/projects')
+    } catch (e) { toast(e.message, 'error') }
   }
   const allSel = items.length > 0 && items.every((i) => selected.has(i.id))
+  const done = run.counts.total - run.counts.untested
+  // "Start testing" opens the first case still needing a result: mine first, then anyone's.
+  const isOpen = (i) => i.result === 'UNTESTED' || i.result === 'RETEST'
+  const firstOpen = data.items.find((i) => isOpen(i) && i.assignee?.id === user.id) || data.items.find(isOpen)
+  const startTesting = () => {
+    if (!firstOpen) return
+    if (firstOpen.assignee?.id !== user.id && scope === 'mine') setScope('all')
+    setParam('item', firstOpen.id)
+  }
+  const deleteRun = async () => {
+    if (!(await confirm('Delete this run?', 'All of its results are removed. This cannot be undone.', { danger: true, ok: 'Delete' }))) return
+    try {
+      await api(`/api/runs/${rid}`, { method: 'DELETE' })
+      toast('Run deleted')
+      refresh(`/api/projects/${run.projectId}/runs`)
+      refresh('/api/me/dashboard')
+      refresh('/api/projects')
+      navigate(`/projects/${run.projectId}/runs`)
+    } catch (e) { toast(e.message, 'error') }
+  }
+  const runMenu = [
+    can.canWork && { label: 'Assign people…', onClick: () => setParam('assign', '1') },
+    can.canWork && { label: 'Add cases…', onClick: () => setAdding(true) },
+    can.canEdit && { label: 'Edit details…', onClick: () => setEditing(true) },
+    can.canDelete && (can.canWork || can.canEdit) && '-',
+    can.canDelete && { label: 'Delete run', danger: true, onClick: deleteRun },
+  ].filter(Boolean)
 
   return (
     <>
-      <div className="crumbs"><Link to="/projects">Projects</Link><span>/</span><Link to={`/projects/${run.projectId}/runs`}>{run.projectKey}</Link><span>/</span><span>Run</span></div>
-
+      {data.archived && <div className="banner" style={{ marginBottom: 14 }}>This run belongs to an archived project, so it is read-only.</div>}
       <section className="card run-hero">
-        <div className="run-hero-top">
-          <div>
-            <div className="row" style={{ marginBottom: 4 }}><h1>{run.name}</h1><RunStatus s={run.status} /></div>
-            <div className="run-meta">
-              {run.build && <span>Build <b>{run.build}</b></span>}
-              <span>Created by {run.createdBy?.name} · {fmtDate(run.createdAt)}</span>
-              {run.dueDate && <span>Due <b>{fmtDate(run.dueDate)}</b></span>}
-              {run.closedAt && <span>Closed {fmtDateTime(run.closedAt)}</span>}
+        <Ring value={run.counts.total ? done / run.counts.total : 0} size={92} stroke={9}
+              color={run.counts.failed ? 'var(--bad)' : run.status === 'COMPLETED' ? 'var(--ok)' : 'var(--brand)'}
+              label={`${pct(done, run.counts.total)}%`} sub={`${done}/${run.counts.total}`} />
+        <div className="run-hero-main">
+          <div className="run-hero-top">
+            <div style={{ minWidth: 0 }}>
+              <div className="row" style={{ marginBottom: 4, flexWrap: 'wrap' }}><h1>{run.name}</h1><RunStatus s={run.status} /></div>
+              <div className="run-meta">
+                <Link to={`/projects/${run.projectId}/runs`} className="pkey" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}>{run.projectKey}</Link>
+                {run.build && <span>Build <b>{run.build}</b></span>}
+                <span>by <b>{run.createdBy?.name}</b> · {fmtDate(run.createdAt)}</span>
+                {run.dueDate && <span>Due <b>{fmtDate(run.dueDate)}</b></span>}
+                {run.closedAt && <span>Closed {fmtDateTime(run.closedAt)}</span>}
+              </div>
+              {data.description && <p className="muted" style={{ marginTop: 6 }}>{data.description}</p>}
             </div>
-            {data.description && <p className="muted" style={{ marginTop: 6 }}>{data.description}</p>}
+            <div className="page-actions">
+              {can.canWork && firstOpen && (
+                <button className="btn" onClick={startTesting} onMouseEnter={() => prefetch(`/api/run-items/${firstOpen.id}`)}>
+                  <Icon name="play" size={14} /> {done ? 'Continue testing' : 'Start testing'}
+                </button>
+              )}
+              {can.canClose && (
+                <button className={`btn ${firstOpen ? 'btn-ghost' : 'btn-ok'}`} disabled={run.counts.untested > 0}
+                        title={run.counts.untested ? `${run.counts.untested} case${run.counts.untested === 1 ? ' is' : 's are'} still untested` : 'Mark this run as completed'}
+                        onClick={async () => {
+                          if (await confirm('Close this run?', 'It becomes read-only. A Test Manager can reopen it.', { ok: 'Close run' })) act(`/api/runs/${rid}/close`, 'Run completed')
+                        }}><Icon name="check" size={15} /> Close run</button>
+              )}
+              {can.canReopen && <button className="btn btn-ghost" onClick={() => act(`/api/runs/${rid}/reopen`, 'Run reopened')}>Reopen</button>}
+              {runMenu.length > 0 && <Menu items={runMenu} />}
+            </div>
           </div>
-          <div className="row">
-            {can.canWork && <button className="btn btn-ghost" onClick={() => setParam('assign', '1')}>☺ Assign</button>}
-            {can.canClose && (
-              <button className="btn" disabled={run.counts.untested > 0} title={run.counts.untested ? `${run.counts.untested} cases are still untested` : ''}
-                      onClick={async () => {
-                        if (await confirm('Close this run?', 'It becomes read-only. A Test Manager can reopen it.', { ok: 'Close run' })) act(`/api/runs/${rid}/close`, 'Run completed')
-                      }}>✓ Close run</button>
-            )}
-            {can.canReopen && <button className="btn btn-ghost" onClick={() => act(`/api/runs/${rid}/reopen`, 'Run reopened')}>Reopen</button>}
-            <Menu items={[
-              can.canEdit && { label: 'Edit details', onClick: () => setEditing(true) },
-              can.canWork && { label: 'Add cases', onClick: () => setAdding(true) },
-              can.canDelete && { label: 'Delete run', danger: true, onClick: async () => {
-                if (!(await confirm('Delete this run?', 'All of its results are removed. This cannot be undone.', { danger: true, ok: 'Delete' }))) return
-                try { await api(`/api/runs/${rid}`, { method: 'DELETE' }); toast('Run deleted'); navigate(`/projects/${run.projectId}/runs`) } catch (e) { toast(e.message, 'error') }
-              } },
-            ]} />
+          <ProgressBar counts={run.counts} height={10} showLegend />
+          <div className="row between row-wrap small">
+            <div className="row">
+              <span className="muted">Team</span>
+              {run.team.length ? <AvatarStack people={run.team} max={6} />
+                : can.canWork ? <button className="link-btn" onClick={() => setParam('assign', '1')}>Assign people</button> : <span className="muted">nobody yet</span>}
+              {can.canWork && run.team.length > 0 && <button className="link-btn small" onClick={() => setParam('assign', '1')}>Change</button>}
+            </div>
+            {mine.total > 0 && <span><b>Your cases:</b> {mine.total - mine.untested}/{mine.total} done</span>}
           </div>
-        </div>
-        <ProgressBar counts={run.counts} height={12} showLegend />
-        <div className="row between row-wrap small">
-          <div className="row">
-            <span className="muted">Team</span>
-            {run.team.length ? <AvatarStack people={run.team} max={6} /> : <button className="link-btn" onClick={() => setParam('assign', '1')}>Assign people</button>}
-          </div>
-          {mine.total > 0 && <span><b>Your cases:</b> {mine.total - mine.untested}/{mine.total} done</span>}
         </div>
       </section>
 
@@ -140,10 +196,11 @@ export default function Run() {
                   </thead>
                   <tbody>
                     {items.map((i) => (
-                      <tr key={i.id} className={`click ${selected.has(i.id) ? 'sel' : ''}`} onClick={() => setParam('item', i.id)}>
+                      <tr key={i.id} className={`click ${selected.has(i.id) ? 'sel' : ''} ${i.id === itemId ? 'current' : ''}`} onClick={() => setParam('item', i.id)}
+                          onMouseEnter={() => prefetch(`/api/run-items/${i.id}`)}>
                         {can.canWork && (
                           <td className="w-check" onClick={(e) => e.stopPropagation()}>
-                            <input type="checkbox" checked={selected.has(i.id)} onChange={() => setSelected((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n })} />
+                            <input type="checkbox" aria-label={`Select ${i.caseKey}`} checked={selected.has(i.id)} onChange={() => setSelected((s) => { const n = new Set(s); n.has(i.id) ? n.delete(i.id) : n.add(i.id); return n })} />
                           </td>
                         )}
                         <td className="case-key">{i.caseKey}</td>
@@ -197,18 +254,39 @@ export default function Run() {
 
       {itemId && (
         <Execute key={itemId} itemId={itemId} canWork={can.canWork} order={items.length && items.some((i) => i.id === itemId) ? items : data.items}
-                 onNavigate={(id) => setParam('item', id)} onClose={() => setParam('item', null)} onSaved={reload} />
+                 onNavigate={(id) => setParam('item', id)} onClose={() => setParam('item', null)} onSaved={syncSoon}
+                 onPatch={(id, change) => setData((d) => {
+                   const items = d.items.map((i) => (i.id === id ? { ...i, ...change, executedBy: { id: user.id, name: user.name }, executedAt: new Date().toISOString() } : i))
+                   return {
+                     ...d,
+                     items,
+                     run: {
+                       ...d.run,
+                       status: d.run.status === 'NOT_STARTED' ? 'IN_PROGRESS' : d.run.status,
+                       counts: countsOf(items),
+                       mine: countsOf(items.filter((i) => i.assignee?.id === user.id)),
+                     },
+                   }
+                 })} />
       )}
-      {assigning && <AssignModal data={data} onClose={() => setParam('assign', null)} onDone={(d) => { setData(d); setParam('assign', null) }} />}
+      {assigning && can.canWork && <AssignModal data={data} onClose={() => setParam('assign', null)} onDone={(d) => { setData(d); setParam('assign', null); refresh('/api/me/dashboard'); refresh('/api/projects') }} />}
       {editing && <EditRun data={data} onClose={() => setEditing(false)} onDone={(d) => { setData(d); setEditing(false) }} />}
-      {adding && <AddCases data={data} onClose={() => setAdding(false)} onDone={(d) => { setData(d); setAdding(false) }} />}
+      {adding && <AddCases data={data} onClose={() => setAdding(false)} onDone={(d) => { setData(d); setAdding(false); refresh('/api/projects') }} />}
     </>
   )
 }
 
+const RESULT_ICONS = { PASSED: '✓', FAILED: '✕', BLOCKED: '⊘', SKIPPED: '↷', RETEST: '↻' }
+
+function countsOf(items) {
+  const c = { total: 0, untested: 0, passed: 0, failed: 0, blocked: 0, skipped: 0, retest: 0 }
+  for (const i of items) { c.total++; c[i.result.toLowerCase()]++ }
+  return c
+}
+
 /* ---------------- execute one case (workflow 5) ---------------- */
 
-function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved }) {
+function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch }) {
   const toast = useToast()
   const { data: item, error, setData } = useApi(`/api/run-items/${itemId}`)
   const [result, setResult] = useState(null)
@@ -228,32 +306,53 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved }) {
   const prev = idx > 0 ? order[idx - 1] : null
   const next = idx >= 0 && idx < order.length - 1 ? order[idx + 1] : null
   // After saving, jump to the next case that still needs a result.
-  const nextOpen = order.slice(idx + 1).find((i) => i.result === 'UNTESTED' || i.result === 'RETEST') || next
+  // Wraps around to earlier open cases; null when every case in the list has a result.
+  const openCase = (i) => i.id !== itemId && (i.result === 'UNTESTED' || i.result === 'RETEST')
+  const nextOpen = order.slice(idx + 1).find(openCase) || order.slice(0, Math.max(0, idx)).find(openCase) || null
 
   const needsComment = result === 'FAILED' || result === 'BLOCKED'
+  const commentRef = useRef(null)
+  // Failed / Blocked need a reason: put the cursor straight in the comment box.
+  const pick = (r) => {
+    setResult(r)
+    setErr(null)
+    if (r === 'FAILED' || r === 'BLOCKED') setTimeout(() => commentRef.current?.focus(), 0)
+  }
 
-  const save = useCallback(async (goNext) => {
+  // Prefetch the case we'll jump to, so "Save & next" opens it instantly.
+  useEffect(() => { if (nextOpen) prefetch(`/api/run-items/${nextOpen.id}`) }, [nextOpen])
+
+  // Optimistic: the list and progress update and the next case opens right away;
+  // the server saves in the background, and a failure is reported and rolled back.
+  const save = useCallback((goNext) => {
     if (!result) { setErr('Pick a result'); return }
     if (needsComment && !comment.trim()) { setErr(result === 'FAILED' ? 'Say what failed' : 'Give the reason it is blocked'); return }
-    setBusy(true)
     setErr(null)
-    try {
-      const saved = await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink } })
-      toast(`${saved.case.key}: ${RESULT_LABELS[result]}`)
-      onSaved()
-      if (goNext && nextOpen) onNavigate(nextOpen.id)
-      else setData(saved)
-    } catch (e) { setErr(e.message) } finally { setBusy(false) }
-  }, [result, needsComment, comment, bugLink, itemId, nextOpen, onNavigate, onSaved, setData, toast])
+    const key = item?.case?.key
+    const moving = goNext && nextOpen
+    onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
+    if (moving) onNavigate(nextOpen.id)
+    else setBusy(true)
+    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink } })
+      .then((saved) => {
+        toast(moving ? `${key}: ${RESULT_LABELS[result]}` : `${key}: ${RESULT_LABELS[result]}. Every case in this list now has a result`)
+        if (!moving) setData(saved)
+      })
+      .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
+      .finally(() => { setBusy(false); onSaved() })
+  }, [result, needsComment, comment, bugLink, itemId, item, nextOpen, onNavigate, onPatch, onSaved, setData, toast])
 
   // Keyboard: P F B S R pick a result, Enter saves and moves on, J/K step through cases.
   useEffect(() => {
     const h = (e) => {
+      if (document.querySelector('.modal')) return // a confirm dialog is open on top
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
-      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save(true); return }
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && canWork) { e.preventDefault(); save(true); return }
+      // Enter saves even when a button has focus; stop that button from also being clicked.
+      if (document.activeElement?.tagName === 'BUTTON' && e.key === 'Enter') e.preventDefault()
       if (typing || e.ctrlKey || e.metaKey || e.altKey) return
       const r = Object.entries(RESULT_KEYS).find(([, k]) => k === e.key.toLowerCase())
-      if (r && canWork) { setResult(r[0]); setErr(null); return }
+      if (r && canWork) { e.preventDefault(); pick(r[0]); return }
       if (e.key === 'Enter' && canWork) { e.preventDefault(); save(true) }
       if (e.key === 'j' && next) onNavigate(next.id)
       if (e.key === 'k' && prev) onNavigate(prev.id)
@@ -266,17 +365,14 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved }) {
   const c = item.case
 
   return (
-    <Drawer title={c.title} subtitle={`${c.key} · ${c.moduleName} · ${idx + 1} of ${order.length}`} onClose={onClose} width={700} footer={
+    <Drawer title={c.title} subtitle={`${c.key} · ${c.moduleName}${idx >= 0 ? ` · ${idx + 1} of ${order.length}` : ''}`} onClose={onClose} width={700} footer={
       <>
         <div className="row">
-          <button className="btn btn-sm btn-ghost" disabled={!prev} onClick={() => onNavigate(prev.id)}>← Prev</button>
-          <button className="btn btn-sm btn-ghost" disabled={!next} onClick={() => onNavigate(next.id)}>Next →</button>
+          <button className="btn btn-sm btn-ghost" disabled={!prev} onClick={() => onNavigate(prev.id)} title="Previous case (K)">← Prev</button>
+          <button className="btn btn-sm btn-ghost" disabled={!next} onClick={() => onNavigate(next.id)} title="Next case (J)">Next →</button>
         </div>
         {canWork && (
-          <div className="row">
-            <button className="btn btn-ghost" disabled={busy} onClick={() => save(false)}>Save</button>
-            <button className="btn" disabled={busy} onClick={() => save(true)}>{busy ? 'Saving…' : nextOpen ? 'Save & next' : 'Save'}</button>
-          </div>
+          <button className="btn" disabled={busy || !result} onClick={() => save(true)} title="Enter">{busy ? 'Saving…' : nextOpen ? 'Save & next →' : 'Save'}</button>
         )}
       </>
     }>
@@ -293,17 +389,17 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved }) {
         <div><div className="eyebrow" style={{ marginBottom: 6 }}>Steps</div><StepsView steps={c.steps} /></div>
 
         {canWork ? (
-          <div className="card card-pad stack" style={{ background: '#fbfbfd' }}>
-            <div className="row between"><b>Result</b><span className="kbd-hint"><kbd>P</kbd> <kbd>F</kbd> <kbd>B</kbd> <kbd>S</kbd> <kbd>R</kbd> pick · <kbd>Enter</kbd> save & next · <kbd>J</kbd>/<kbd>K</kbd> move</span></div>
+          <div className="exec-box">
+            <div className="row between row-wrap"><b>Result</b><span className="kbd-hint"><kbd>P</kbd><kbd>F</kbd><kbd>B</kbd><kbd>S</kbd><kbd>R</kbd> pick · <kbd>Enter</kbd> save · <kbd>J</kbd><kbd>K</kbd> move</span></div>
             <div className="result-btns">
               {RESULTS.map((r) => (
-                <button key={r} type="button" className={`result-btn r-${r.toLowerCase()} ${result === r ? 'on' : ''}`} onClick={() => { setResult(r); setErr(null) }}>
-                  {RESULT_LABELS[r]}<kbd>{RESULT_KEYS[r].toUpperCase()}</kbd>
+                <button key={r} type="button" aria-pressed={result === r} className={`result-btn r-${r.toLowerCase()} ${result === r ? 'on' : ''}`} onClick={() => pick(r)}>
+                  <span className="rb-ic">{RESULT_ICONS[r]}</span>{RESULT_LABELS[r]}<kbd>{RESULT_KEYS[r].toUpperCase()}</kbd>
                 </button>
               ))}
             </div>
             <Field label={result === 'FAILED' ? 'What failed?' : result === 'BLOCKED' ? 'Why is it blocked?' : 'Comment'} hint={needsComment ? 'required' : 'optional'}>
-              <textarea rows={3} value={comment} onChange={(e) => setComment(e.target.value)}
+              <textarea ref={commentRef} rows={3} value={comment} onChange={(e) => setComment(e.target.value)}
                         placeholder={result === 'BLOCKED' ? 'e.g. test environment is down' : result === 'FAILED' ? 'e.g. step 3 shows a 500 error' : ''} />
             </Field>
             {(result === 'FAILED' || bugLink) && (
@@ -311,7 +407,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved }) {
             )}
             {err && <div className="error-box">{err}</div>}
           </div>
-        ) : <div className="banner">This run is completed and read-only.</div>}
+        ) : <div className="banner banner-info">This run is read-only{item.result !== 'UNTESTED' ? '' : ' and this case was not tested'}.</div>}
 
         {item.history.length > 0 && (
           <div>

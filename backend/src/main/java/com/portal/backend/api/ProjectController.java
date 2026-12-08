@@ -64,7 +64,7 @@ public class ProjectController {
     @GetMapping
     @Transactional(readOnly = true)
     public List<Dto.ProjectSummary> list(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
-        return access.visibleProjects(me).stream().map(p -> summary(me, p)).toList();
+        return summaries(me, access.visibleProjects(me));
     }
 
     @PostMapping
@@ -102,6 +102,14 @@ public class ProjectController {
     public List<Dto.Member> members(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         access.project(me, id);
         return memberViews(id);
+    }
+
+    /** Everyone who could be added to this project; for the project's Test Managers. */
+    @GetMapping("/{id}/candidates")
+    @Transactional(readOnly = true)
+    public List<com.portal.backend.auth.UserView> candidates(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        access.managedProject(me, id);
+        return users.findAllByOrderByCreatedAtDesc().stream().map(com.portal.backend.auth.UserView::of).toList();
     }
 
     @PostMapping("/{id}/members")
@@ -147,15 +155,40 @@ public class ProjectController {
     }
 
     Dto.ProjectSummary summary(AppUser me, Project p) {
-        List<TestRun> projectRuns = runs.findByProjectIdOrderByCreatedAtDesc(p.getId());
-        long active = projectRuns.stream().filter(r -> r.getStatus() != RunStatus.COMPLETED).count();
-        List<Long> activeIds = projectRuns.stream().filter(r -> r.getStatus() != RunStatus.COMPLETED).map(TestRun::getId).toList();
-        long myOpen = activeIds.isEmpty() ? 0 : items.findByRunIdIn(activeIds).stream()
+        return summaries(me, List.of(p)).get(0);
+    }
+
+    /** Builds every project card with a fixed handful of queries, however many projects there are. */
+    List<Dto.ProjectSummary> summaries(AppUser me, List<Project> list) {
+        if (list.isEmpty()) return List.of();
+        List<Long> pids = list.stream().map(Project::getId).toList();
+
+        Map<Long, Role> myRoles = new HashMap<>();
+        if (me.getRole() != Role.TEST_MANAGER) {
+            members.findByUserId(me.getId()).forEach(m -> myRoles.put(m.getProjectId(), m.getRole()));
+        }
+        Map<Long, Long> moduleCounts = toCounts(modules.countPerProject(pids));
+        Map<Long, Long> caseCounts = toCounts(cases.countPerProject(pids, CaseStatus.ACTIVE));
+
+        List<TestRun> activeRuns = runs.findByProjectIdIn(pids).stream()
+                .filter(r -> r.getStatus() != RunStatus.COMPLETED).toList();
+        Map<Long, Long> activeByProject = activeRuns.stream()
+                .collect(Collectors.groupingBy(TestRun::getProjectId, Collectors.counting()));
+        Map<Long, Long> runProject = activeRuns.stream().collect(Collectors.toMap(TestRun::getId, TestRun::getProjectId));
+        Map<Long, Long> myOpenByProject = runProject.isEmpty() ? Map.of() : items.findByRunIdIn(runProject.keySet()).stream()
                 .filter(i -> me.getId().equals(i.getAssigneeId()))
                 .filter(i -> i.getResult() == Result.UNTESTED || i.getResult() == Result.RETEST)
-                .count();
-        return new Dto.ProjectSummary(p.getId(), p.getKey(), p.getName(), p.getDescription(), p.isArchived(),
-                access.roleIn(me, p.getId()).orElse(null), modules.countByProjectId(p.getId()),
-                cases.countByProjectIdAndStatus(p.getId(), CaseStatus.ACTIVE), active, myOpen);
+                .collect(Collectors.groupingBy(i -> runProject.get(i.getRunId()), Collectors.counting()));
+
+        return list.stream().map(p -> new Dto.ProjectSummary(p.getId(), p.getKey(), p.getName(), p.getDescription(), p.isArchived(),
+                me.getRole() == Role.TEST_MANAGER ? Role.TEST_MANAGER : myRoles.get(p.getId()),
+                moduleCounts.getOrDefault(p.getId(), 0L), caseCounts.getOrDefault(p.getId(), 0L),
+                activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L))).toList();
+    }
+
+    private static Map<Long, Long> toCounts(List<Object[]> rows) {
+        Map<Long, Long> out = new HashMap<>();
+        for (Object[] r : rows) out.put((Long) r[0], ((Number) r[1]).longValue());
+        return out;
     }
 }

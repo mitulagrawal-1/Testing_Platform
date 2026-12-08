@@ -9,6 +9,9 @@ import org.springframework.web.server.ResponseStatusException;
 import org.springframework.web.servlet.HandlerInterceptor;
 
 import java.util.Arrays;
+import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Requires a valid "Authorization: Bearer <token>" on every /api/** route except the public ones
@@ -36,7 +39,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         String header = req.getHeader("Authorization");
         String token = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : null;
         AppUser user = tokens.verify(token)
-                .flatMap(users::findById)
+                .flatMap(this::load)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in"));
         req.setAttribute(CURRENT_USER, user);
 
@@ -46,5 +49,23 @@ public class AuthInterceptor implements HandlerInterceptor {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "You don't have access to this");
         }
         return true;
+    }
+
+    /** Signed-in users, kept briefly so each API call doesn't re-read the user row. */
+    private record Cached(AppUser user, long at) {}
+    private static final long TTL_MS = 60_000;
+    private final Map<Long, Cached> cache = new ConcurrentHashMap<>();
+
+    private Optional<AppUser> load(Long id) {
+        Cached c = cache.get(id);
+        if (c != null && System.currentTimeMillis() - c.at() < TTL_MS) return Optional.of(c.user());
+        Optional<AppUser> u = users.findById(id);
+        u.ifPresentOrElse(x -> cache.put(id, new Cached(x, System.currentTimeMillis())), () -> cache.remove(id));
+        return u;
+    }
+
+    /** Call after changing a user (role, name, password) so the next request sees it. */
+    public void forget(Long id) {
+        cache.remove(id);
     }
 }

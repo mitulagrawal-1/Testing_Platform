@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { api, ROLE_LABELS } from '../api.js'
-import { useAuth } from '../App.jsx'
+import { useAuth, useCrumbs } from '../App.jsx'
 import { Avatar, Field, useToast } from '../ui/ui.jsx'
 
 export default function Account() {
@@ -9,10 +9,12 @@ export default function Account() {
   const [f, setF] = useState({ currentPassword: '', newPassword: '', confirm: '' })
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
+  useCrumbs([{ label: 'Account' }])
 
   const submit = async (e) => {
     e.preventDefault()
     if (f.newPassword !== f.confirm) { setErr('The new passwords do not match'); return }
+    if (f.newPassword === f.currentPassword) { setErr('The new password must be different from the current one'); return }
     setBusy(true)
     setErr(null)
     try {
@@ -24,7 +26,7 @@ export default function Account() {
 
   return (
     <div style={{ maxWidth: 560 }}>
-      <div className="page-head"><h1>Account</h1></div>
+      <div className="page-head"><div><h1>Account</h1><p>Your profile and password.</p></div></div>
       <section className="card card-pad row" style={{ marginBottom: 18, gap: 16 }}>
         <Avatar name={user.name} size={52} />
         <div>

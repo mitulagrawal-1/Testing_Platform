@@ -1,6 +1,8 @@
 package com.portal.backend.domain;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import java.util.Collection;
 import java.util.List;
@@ -26,6 +28,10 @@ public final class Repos {
         List<TestModule> findByProjectIdOrderByNameAsc(Long projectId);
         boolean existsByParentId(Long parentId);
         long countByProjectId(Long projectId);
+
+        /** [projectId, count] rows, one query for many projects. */
+        @Query("select m.projectId, count(m) from TestModule m where m.projectId in :ids group by m.projectId")
+        List<Object[]> countPerProject(@Param("ids") Collection<Long> ids);
     }
 
     public interface TagRepo extends JpaRepository<Tag, Long> {
@@ -37,6 +43,9 @@ public final class Repos {
         List<TestCase> findByProjectIdOrderByNumberAsc(Long projectId);
         boolean existsByModuleId(Long moduleId);
         long countByProjectIdAndStatus(Long projectId, Enums.CaseStatus status);
+
+        @Query("select c.projectId, count(c) from TestCase c where c.projectId in :ids and c.status = :status group by c.projectId")
+        List<Object[]> countPerProject(@Param("ids") Collection<Long> ids, @Param("status") Enums.CaseStatus status);
     }
 
     public interface TestCaseVersionRepo extends JpaRepository<TestCaseVersion, Long> {
@@ -47,10 +56,12 @@ public final class Repos {
     public interface TestRunRepo extends JpaRepository<TestRun, Long> {
         List<TestRun> findByProjectIdOrderByCreatedAtDesc(Long projectId);
         List<TestRun> findByIdIn(Collection<Long> ids);
+        List<TestRun> findByProjectIdIn(Collection<Long> projectIds);
     }
 
     public interface TestRunMemberRepo extends JpaRepository<TestRunMember, Long> {
         List<TestRunMember> findByRunId(Long runId);
+        List<TestRunMember> findByRunIdIn(Collection<Long> runIds);
         List<TestRunMember> findByUserId(Long userId);
         void deleteByRunId(Long runId);
     }

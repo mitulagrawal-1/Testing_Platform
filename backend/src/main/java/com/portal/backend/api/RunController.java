@@ -129,6 +129,7 @@ public class RunController {
                                       @Valid @RequestBody UpdateRun body) {
         TestRun r = access.run(me, id);
         requireCreatorOrManager(me, r);
+        access.writableProject(me, r.getProjectId());
         r.setName(body.name().trim());
         r.setDescription(Access.clean(body.description()));
         r.setBuild(Access.clean(body.build()));
@@ -202,6 +203,7 @@ public class RunController {
     public Map<String, Object> close(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestRun r = access.run(me, id);
         requireCreatorOrManager(me, r);
+        access.writableProject(me, r.getProjectId());
         if (r.getStatus() == RunStatus.COMPLETED) return detail(me, r);
         long untested = items.findByRunId(id).stream().filter(i -> i.getResult() == Result.UNTESTED).count();
         if (untested > 0) throw Access.conflict(untested + (untested == 1 ? " case is" : " cases are") + " still untested");
@@ -310,6 +312,7 @@ public class RunController {
 
     private TestRun openRun(AppUser me, Long runId) {
         TestRun r = access.run(me, runId);
+        access.writableProject(me, r.getProjectId());
         if (r.getStatus() == RunStatus.COMPLETED) throw Access.conflict("This run is completed. A Test Manager can reopen it");
         return r;
     }
@@ -390,14 +393,11 @@ public class RunController {
         if (list.isEmpty()) return List.of();
         List<Long> ids = list.stream().map(TestRun::getId).toList();
         Map<Long, List<TestRunItem>> itemsByRun = items.findByRunIdIn(ids).stream().collect(Collectors.groupingBy(TestRunItem::getRunId));
-        Map<Long, List<Long>> teamByRun = new HashMap<>();
+        Map<Long, List<Long>> teamByRun = team.findByRunIdIn(ids).stream().collect(Collectors.groupingBy(
+                TestRunMember::getRunId, Collectors.mapping(TestRunMember::getUserId, Collectors.toList())));
         Set<Long> userIds = new HashSet<>();
-        for (TestRun r : list) {
-            List<Long> t = team.findByRunId(r.getId()).stream().map(TestRunMember::getUserId).toList();
-            teamByRun.put(r.getId(), t);
-            userIds.addAll(t);
-            userIds.add(r.getCreatedBy());
-        }
+        teamByRun.values().forEach(userIds::addAll);
+        list.forEach(r -> userIds.add(r.getCreatedBy()));
         Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
         Map<Long, Project> projById = projects.findAllById(list.stream().map(TestRun::getProjectId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Project::getId, Function.identity()));
@@ -409,7 +409,7 @@ public class RunController {
                     r.getDueDate(), r.getStatus(), refs.get(r.getCreatedBy()), r.getCreatedAt(), r.getClosedAt(),
                     Dto.Counts.of(its),
                     Dto.Counts.of(its.stream().filter(i -> me.getId().equals(i.getAssigneeId())).toList()),
-                    teamByRun.get(r.getId()).stream().map(refs::get).filter(Objects::nonNull).toList());
+                    teamByRun.getOrDefault(r.getId(), List.of()).stream().map(refs::get).filter(Objects::nonNull).toList());
         }).toList();
     }
 
@@ -468,12 +468,14 @@ public class RunController {
         out.put("items", views);
         out.put("byModule", moduleBreakdown);
         out.put("byPerson", personBreakdown);
+        boolean ro = p.isArchived(); // archived projects are read-only
         out.put("permissions", Map.of(
-                "canEdit", !completed && (creator || manager),
-                "canClose", !completed && (creator || manager),
-                "canReopen", completed && manager,
-                "canDelete", manager,
-                "canWork", !completed));
+                "canEdit", !ro && !completed && (creator || manager),
+                "canClose", !ro && !completed && (creator || manager),
+                "canReopen", !ro && completed && manager,
+                "canDelete", !ro && manager,
+                "canWork", !ro && !completed));
+        out.put("archived", ro);
         return out;
     }
 

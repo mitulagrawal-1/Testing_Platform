@@ -1,7 +1,12 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
-import { api, useApi, PRIORITIES, PRIORITY_LABELS } from '../api.js'
+import { api, refresh, useApi, PRIORITIES, PRIORITY_LABELS } from '../api.js'
+import { useCrumbs } from '../App.jsx'
 import { Avatar, Empty, ErrorBox, Field, PriorityTag, Segmented, Skeleton, Spinner, TagChip, useToast } from '../ui/ui.jsx'
+
+const StepTitle = ({ n, done, children }) => (
+  <h3 className="step-title"><span className={`num ${done ? 'done' : ''}`}>{done ? '✓' : n}</span>{children}</h3>
+)
 import { buildTree, modulePath } from './CasesTab.jsx'
 
 /** Workflow 3: pick cases by module, tag and by hand, filter, preview, then create the run. */
@@ -24,19 +29,24 @@ export default function RunBuilder() {
   const [manualQ, setManualQ] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState(null)
+  const nameRef = useRef(null)
 
+  useCrumbs([{ label: 'Projects', to: '/projects' }, { label: project?.name || '…', to: `/projects/${pid}/runs` }, { label: 'New run' }])
   const { roots, byId } = useMemo(() => buildTree(mods || []), [mods])
   const hasPick = sel.moduleIds.length || sel.tags.length || sel.caseIds.length
 
   // Live preview: re-ask the server shortly after the selection changes.
   useEffect(() => {
-    if (!hasPick) { setPreview([]); return }
+    if (!hasPick) { setPreview([]); setLoadingPreview(false); return undefined }
+    let current = true
     setLoadingPreview(true)
     const t = setTimeout(() => {
       api(`/api/projects/${pid}/runs/preview`, { method: 'POST', body: sel })
-        .then(setPreview).catch((e) => toast(e.message, 'error')).finally(() => setLoadingPreview(false))
-    }, 250)
-    return () => clearTimeout(t)
+        .then((d) => current && setPreview(d))
+        .catch((e) => current && toast(e.message, 'error'))
+        .finally(() => current && setLoadingPreview(false))
+    }, 200)
+    return () => { current = false; clearTimeout(t) }
   }, [sel, pid, hasPick, toast])
 
   const toggleIn = (key, v) => setSel((s) => ({ ...s, [key]: s[key].includes(v) ? s[key].filter((x) => x !== v) : [...s[key], v] }))
@@ -57,15 +67,18 @@ export default function RunBuilder() {
     : []
 
   const create = async () => {
-    if (!details.name.trim()) { setError('Give the run a name'); return }
+    if (!details.name.trim()) { setError('Give the run a name'); nameRef.current?.focus(); return }
     setBusy(true)
     setError(null)
     try {
       const run = await api(`/api/projects/${pid}/runs`, {
         method: 'POST',
-        body: { ...details, dueDate: details.dueDate || null, caseIds: finalCases.map((c) => c.id), teamIds: team },
+        body: { ...details, name: details.name.trim(), dueDate: details.dueDate || null, caseIds: finalCases.map((c) => c.id), teamIds: team },
       })
       toast(`Run created with ${finalCases.length} cases`)
+      refresh(`/api/projects/${pid}/runs`)
+      refresh('/api/projects')
+      refresh('/api/me/dashboard')
       navigate(`/runs/${run.id}${team.length ? '?assign=1' : ''}`)
     } catch (e) { setError(e.message); setBusy(false) }
   }
@@ -76,7 +89,6 @@ export default function RunBuilder() {
     <>
       <div className="page-head">
         <div>
-          <div className="crumbs"><Link to="/projects">Projects</Link><span>/</span><Link to={`/projects/${pid}/runs`}>{project.key}</Link><span>/</span><span>New run</span></div>
           <h1>New test run</h1>
           <p>Combine modules, tags and single cases. The run keeps this list as a snapshot.</p>
         </div>
@@ -85,8 +97,8 @@ export default function RunBuilder() {
       <div className="builder">
         <div className="builder-left">
           <section className="card card-pad stack">
-            <h3>1 · Details</h3>
-            <Field label="Name"><input autoFocus placeholder="Release 2.3 – Smoke" value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} /></Field>
+            <StepTitle n={1} done={!!details.name.trim()}>Details</StepTitle>
+            <Field label="Name"><input ref={nameRef} autoFocus maxLength={200} placeholder="Release 2.3 – Smoke" value={details.name} onChange={(e) => setDetails({ ...details, name: e.target.value })} /></Field>
             <div className="grid-2">
               <Field label="Build / version" hint="optional"><input placeholder="2.3.0" value={details.build} onChange={(e) => setDetails({ ...details, build: e.target.value })} /></Field>
               <Field label="Due date" hint="optional"><input type="date" value={details.dueDate} onChange={(e) => setDetails({ ...details, dueDate: e.target.value })} /></Field>
@@ -95,7 +107,7 @@ export default function RunBuilder() {
           </section>
 
           <section className="card card-pad stack">
-            <h3>2 · Pick cases</h3>
+            <StepTitle n={2} done={finalCases.length > 0}>Pick cases</StepTitle>
             <div className="pick-group">
               <h4>By module <span className="muted small">includes sub-modules</span></h4>
               {roots.length ? (
@@ -138,7 +150,7 @@ export default function RunBuilder() {
           </section>
 
           <section className="card card-pad stack">
-            <h3>3 · Filters <span className="muted small">optional</span></h3>
+            <StepTitle n={3} done={sel.priorities.length > 0 || sel.excludeTags.length > 0}>Filters <span className="muted small" style={{ fontWeight: 400 }}>optional</span></StepTitle>
             <div className="pick-group">
               <h4>Only these priorities</h4>
               <div className="chips">
@@ -154,7 +166,7 @@ export default function RunBuilder() {
           </section>
 
           <section className="card card-pad stack">
-            <h3>4 · Team <span className="muted small">optional, you can assign later</span></h3>
+            <StepTitle n={4} done={team.length > 0}>Team <span className="muted small" style={{ fontWeight: 400 }}>optional, you can assign later</span></StepTitle>
             <div className="people-pick">
               {(members || []).map((m) => (
                 <button type="button" key={m.userId} className={`person ${team.includes(m.userId) ? 'on' : ''}`}
@@ -181,7 +193,7 @@ export default function RunBuilder() {
               </div>
             )}
             {error && <div className="error-box">{error}</div>}
-            <button className="btn btn-lg" disabled={busy || !finalCases.length} onClick={create}>
+            <button className="btn btn-lg btn-block" disabled={busy || !finalCases.length || project.archived} onClick={create}>
               {busy ? 'Creating…' : `Create run with ${finalCases.length} case${finalCases.length === 1 ? '' : 's'}`}
             </button>
           </div>
@@ -207,7 +219,10 @@ export default function RunBuilder() {
           </div>
         </section>
       </div>
-      {project && !project.caseCount && <ErrorBox error={{ message: 'This project has no test cases yet. Write some first.' }} />}
+      {project.archived && <div className="banner" style={{ marginTop: 14 }}>This project is archived, so no new runs can be created.</div>}
+      {!project.caseCount && (
+        <div className="banner" style={{ marginTop: 14 }}>This project has no active test cases yet. <Link to={`/projects/${pid}?new=1`}>Write the first one</Link>.</div>
+      )}
     </>
   )
 }

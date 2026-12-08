@@ -20,8 +20,10 @@ public class UserController {
 
     private final AppUserRepository users;
     private final PasswordEncoder encoder;
+    private final AuthInterceptor auth;
 
-    public UserController(AppUserRepository users, PasswordEncoder encoder) {
+    public UserController(AppUserRepository users, PasswordEncoder encoder, AuthInterceptor auth) {
+        this.auth = auth;
         this.users = users;
         this.encoder = encoder;
     }
@@ -63,6 +65,8 @@ public class UserController {
             u.setRole(body.role());
         }
         if (body.password() != null) u.setPasswordHash(encoder.encode(body.password()));
-        return UserView.of(users.save(u));
+        UserView saved = UserView.of(users.save(u));
+        auth.forget(id);
+        return saved;
     }
 }

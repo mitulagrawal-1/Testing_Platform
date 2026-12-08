@@ -48,7 +48,7 @@ public class ModuleController {
     @ResponseStatus(HttpStatus.CREATED)
     public Dto.ModuleView create(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
                                  @Valid @RequestBody ModuleBody body) {
-        access.project(me, pid);
+        access.writableProject(me, pid);
         checkParent(pid, null, body.parentId());
         TestModule m = modules.save(new TestModule(pid, body.parentId(), body.name().trim(), Access.clean(body.description())));
         return new Dto.ModuleView(m.getId(), m.getParentId(), m.getName(), m.getDescription(), 0);
@@ -58,6 +58,7 @@ public class ModuleController {
     public Dto.ModuleView update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                  @Valid @RequestBody ModuleBody body) {
         TestModule m = access.module(me, id);
+        access.writableProject(me, m.getProjectId());
         checkParent(m.getProjectId(), m.getId(), body.parentId());
         m.setName(body.name().trim());
         m.setDescription(Access.clean(body.description()));
@@ -70,6 +71,7 @@ public class ModuleController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestModule m = access.module(me, id);
+        access.writableProject(me, m.getProjectId());
         if (!access.isManager(me, m.getProjectId())) throw Access.forbidden("Only a Test Manager can delete modules");
         if (modules.existsByParentId(id)) throw Access.conflict("Delete or move its sub-modules first");
         if (cases.existsByModuleId(id)) throw Access.conflict("This module still has test cases. Move or delete them first");

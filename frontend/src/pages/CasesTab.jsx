@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { api, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, fmtDate, fmtDateTime } from '../api.js'
+import { api, prefetch, refresh, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, fmtDate, fmtDateTime } from '../api.js'
 import {
-  Drawer, Empty, ErrorBox, Field, Menu, Modal, PriorityTag, Segmented, Skeleton, Spinner, TagChip, TagInput,
+  Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, Segmented, Skeleton, Spinner, TagChip, TagInput,
   useConfirm, useToast,
 } from '../ui/ui.jsx'
 
@@ -65,9 +65,10 @@ export default function CasesTab({ project, onChange }) {
     && (!prio || c.priority === prio)
     && (!q || `${c.key} ${c.title}`.toLowerCase().includes(q.toLowerCase()))), [casesApi.data, status, inModules, tag, prio, q])
 
-  useEffect(() => { setSelected(new Set()) }, [moduleId, tag, status])
+  useEffect(() => { setSelected(new Set()) }, [moduleId, tag, status, prio, q])
 
-  const refresh = () => { mods.reload(); casesApi.reload(); tagsApi.reload(); onChange?.() }
+  const reloadAll = () => { mods.reload(); casesApi.reload(); tagsApi.reload(); onChange?.(); refresh('/api/projects') }
+  const readOnly = project.archived
 
   const allSelected = list.length > 0 && list.every((c) => selected.has(c.id))
   const toggleAll = () => setSelected(allSelected ? new Set() : new Set(list.map((c) => c.id)))
@@ -78,7 +79,7 @@ export default function CasesTab({ project, onChange }) {
       await api(`/api/projects/${pid}/cases/bulk`, { method: 'POST', body: { caseIds: [...selected], ...body } })
       toast(msg)
       setSelected(new Set())
-      refresh()
+      reloadAll()
     } catch (e) { toast(e.message, 'error') }
   }
 
@@ -89,7 +90,7 @@ export default function CasesTab({ project, onChange }) {
     <div className="workspace">
       <ModuleTree project={project} roots={roots} byId={byId} loading={!mods.data} selected={moduleId}
                   totalCases={(casesApi.data || []).filter((c) => c.status === 'ACTIVE').length}
-                  onSelect={(id) => setParam('module', id)} onChanged={refresh} />
+                  onSelect={(id) => setParam('module', id)} onChanged={reloadAll} />
 
       <div>
         <section className="card">
@@ -100,8 +101,10 @@ export default function CasesTab({ project, onChange }) {
               {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
             </select>
             <Segmented size="sm" value={status} onChange={setStatus} options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'ARCHIVED', label: 'Archived' }]} />
-            <button className="btn" disabled={noModules || project.archived} title={noModules ? 'Create a module first' : ''}
-                    onClick={() => setParam('new', '1')}>+ New case</button>
+            {!readOnly && (
+              <button className="btn" disabled={noModules} title={noModules ? 'Create a module first' : ''}
+                      onClick={() => setParam('new', '1')}><Icon name="plus" size={15} /> New case</button>
+            )}
           </div>
           {tagsApi.data?.length > 0 && (
             <div className="tag-filter">
@@ -118,19 +121,20 @@ export default function CasesTab({ project, onChange }) {
             {(moduleId || tag || q || prio) && <button className="link-btn" onClick={() => { setParams({}); setQ(''); setPrio('') }}>Clear filters</button>}
           </div>
           <ErrorBox error={casesApi.error} onRetry={casesApi.reload} />
-          {!casesApi.data ? <Skeleton rows={6} /> : list.length ? (
+          {casesApi.loading || !mods.data ? <Skeleton rows={6} /> : list.length ? (
             <div style={{ overflowX: 'auto' }}>
               <table className="table">
                 <thead>
                   <tr>
-                    <th className="w-check"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all" /></th>
+                    {!readOnly && <th className="w-check"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all" /></th>}
                     <th>ID</th><th>Title</th><th className="hide-sm">Module</th><th>Priority</th><th className="hide-sm">Updated</th>
                   </tr>
                 </thead>
                 <tbody>
                   {list.map((c) => (
-                    <tr key={c.id} className={`click ${selected.has(c.id) ? 'sel' : ''}`} onClick={() => setParam('case', c.id)}>
-                      <td className="w-check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} /></td>
+                    <tr key={c.id} className={`click ${selected.has(c.id) ? 'sel' : ''} ${String(c.id) === openCase ? 'current' : ''}`} onClick={() => setParam('case', c.id)}
+                        onMouseEnter={() => prefetch(`/api/cases/${c.id}`)}>
+                      {!readOnly && <td className="w-check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} aria-label={`Select ${c.key}`} /></td>}
                       <td className="case-key">{c.key}</td>
                       <td>
                         <div className="case-title">{c.title}</div>
@@ -148,11 +152,11 @@ export default function CasesTab({ project, onChange }) {
             <Empty icon="▤" title="Start with a module">Modules group your cases, like Login, Cart or Checkout. Add one on the left.</Empty>
           ) : (
             <Empty icon="✎" title={q || tag || prio ? 'No matching cases' : status === 'ARCHIVED' ? 'No archived cases' : 'No test cases here yet'}
-                   action={!q && !tag && !prio && status === 'ACTIVE' && <button className="btn" onClick={() => setParam('new', '1')}>Write the first case</button>} />
+                   action={!q && !tag && !prio && status === 'ACTIVE' && !readOnly && <button className="btn" onClick={() => setParam('new', '1')}>Write the first case</button>} />
           )}
         </section>
 
-        {selected.size > 0 && (
+        {selected.size > 0 && !readOnly && (
           <div className="bulkbar">
             <b>{selected.size} selected</b>
             <button className="btn btn-sm btn-ghost" onClick={() => setTagModal('add')}>+ Tag</button>
@@ -171,13 +175,12 @@ export default function CasesTab({ project, onChange }) {
             {isPM && (
               <button className="btn btn-sm btn-danger" onClick={async () => {
                 if (!(await confirm(`Delete ${selected.size} case${selected.size === 1 ? '' : 's'}?`, 'This cannot be undone. Cases that are used in runs are skipped; archive those instead.', { danger: true, ok: 'Delete' }))) return
-                let ok = 0, skipped = 0
-                for (const id of selected) {
-                  try { await api(`/api/cases/${id}`, { method: 'DELETE' }); ok++ } catch { skipped++ }
-                }
-                toast(`${ok} deleted${skipped ? `, ${skipped} skipped (used in runs)` : ''}`, skipped && !ok ? 'error' : 'ok')
+                const res = await Promise.allSettled([...selected].map((id) => api(`/api/cases/${id}`, { method: 'DELETE' })))
+                const ok = res.filter((r) => r.status === 'fulfilled').length
+                const skipped = res.length - ok
+                toast(`${ok} deleted${skipped ? `, ${skipped} skipped (used in runs: archive those instead)` : ''}`, skipped && !ok ? 'error' : 'ok')
                 setSelected(new Set())
-                refresh()
+                reloadAll()
               }}>Delete</button>
             )}
             <button className="icon-btn" style={{ color: '#fff' }} onClick={() => setSelected(new Set())} aria-label="Clear selection">✕</button>
@@ -192,19 +195,13 @@ export default function CasesTab({ project, onChange }) {
 
       {(creating || openCase) && (
         <CaseDrawer key={openCase || 'new'} project={project} caseId={openCase ? Number(openCase) : null} byId={byId}
-                    defaultModule={moduleId || roots[0]?.id} tagSuggestions={(tagsApi.data || []).map((t) => t.name)}
+                    defaultModule={moduleId || roots[0]?.id} tagSuggestions={(tagsApi.data || []).map((t) => t.name)} readOnly={readOnly}
                     onClose={() => setParams((p) => { const n = new URLSearchParams(p); n.delete('case'); n.delete('new'); return n })}
-                    onSaved={(c, again) => {
-                      refresh()
-                      setParams((p) => {
-                        const n = new URLSearchParams(p)
-                        n.delete('new')
-                        again ? n.set('new', '1') : n.set('case', c.id)
-                        if (again) n.delete('case')
-                        return n
-                      })
+                    onSaved={(c) => {
+                      reloadAll()
+                      setParams((p) => { const n = new URLSearchParams(p); n.delete('new'); n.set('case', c.id); return n })
                     }}
-                    onDeleted={() => { refresh(); setParam('case', null) }} />
+                    onDeleted={() => { reloadAll(); setParam('case', null) }} />
       )}
     </div>
   )
@@ -220,16 +217,20 @@ function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSel
   const [adding, setAdding] = useState(null) // 'root' | parentId
   const [renaming, setRenaming] = useState(null)
 
+  const [busy, setBusy] = useState(false)
   const create = async (name, parentId) => {
+    if (busy) return
+    setBusy(true)
     try {
       const m = await api(`/api/projects/${project.id}/modules`, { method: 'POST', body: { name, parentId } })
       toast(`Module ${name} added`)
       setAdding(null)
       onChanged()
       onSelect(m.id)
-    } catch (e) { toast(e.message, 'error') }
+    } catch (e) { toast(e.message, 'error') } finally { setBusy(false) }
   }
   const rename = async (m, name) => {
+    if (name === m.name) { setRenaming(null); return }
     try {
       await api(`/api/modules/${m.id}`, { method: 'PUT', body: { name, description: m.description, parentId: m.parentId } })
       setRenaming(null)
@@ -246,10 +247,10 @@ function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSel
     } catch (e) { toast(e.message, 'error') }
   }
 
-  const Node = ({ m }) => {
+  const renderNode = (m) => {
     const open = !collapsed.has(m.id)
     return (
-      <>
+      <div key={m.id}>
         {renaming === m.id ? (
           <InlineInput initial={m.name} indent={m.depth} onSubmit={(v) => rename(m, v)} onCancel={() => setRenaming(null)} />
         ) : (
@@ -259,16 +260,16 @@ function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSel
             </span>
             <span className="tn">{m.name}</span>
             <span className="tc">{m.total}</span>
-            <Menu items={[
+            {!project.archived && <Menu items={[
               m.depth < 3 && { label: 'Add sub-module', onClick: () => { setAdding(m.id); setCollapsed((s) => { const n = new Set(s); n.delete(m.id); return n }) } },
               { label: 'Rename', onClick: () => setRenaming(m.id) },
               isPM && { label: 'Delete', danger: true, onClick: () => remove(m) },
-            ]} />
+            ]} />}
           </div>
         )}
-        {open && m.children.map((c) => <Node key={c.id} m={c} />)}
+        {open && m.children.map(renderNode)}
         {adding === m.id && <InlineInput placeholder="Sub-module name" indent={m.depth + 1} onSubmit={(v) => create(v, m.id)} onCancel={() => setAdding(null)} />}
-      </>
+      </div>
     )
   }
 
@@ -276,14 +277,18 @@ function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSel
     <aside className="card tree">
       <div className="tree-head">
         <b>Modules</b>
-        <button className="btn btn-sm btn-soft" onClick={() => setAdding('root')} disabled={project.archived}>+ Add</button>
+        {!project.archived && <button className="btn btn-sm btn-soft" onClick={() => setAdding('root')}>+ Add</button>}
       </div>
       <div className={`tree-node ${!selected ? 'active' : ''}`} onClick={() => onSelect(null)}>
         <span className="tw">◎</span><span className="tn">All cases</span><span className="tc">{totalCases}</span>
       </div>
-      {loading ? <Spinner /> : roots.map((m) => <Node key={m.id} m={m} />)}
+      {loading ? <Spinner /> : roots.map(renderNode)}
       {adding === 'root' && <InlineInput placeholder="Module name, e.g. Login" indent={1} onSubmit={(v) => create(v, null)} onCancel={() => setAdding(null)} />}
-      {!loading && !roots.length && adding !== 'root' && <p className="muted small" style={{ padding: '8px 6px' }}>No modules yet.</p>}
+      {!loading && !roots.length && adding !== 'root' && (
+        <p className="muted small" style={{ padding: '8px 6px' }}>
+          No modules yet.{!project.archived && <> <button className="link-btn" onClick={() => setAdding('root')}>Add the first one</button>, e.g. Login or Checkout.</>}
+        </p>
+      )}
     </aside>
   )
 }
@@ -316,7 +321,7 @@ function BulkTags({ mode, count, suggestions, onClose, onApply }) {
 
 const emptyCase = (moduleId) => ({ moduleId, title: '', preconditions: '', steps: [{ action: '', expected: '' }], priority: 'MEDIUM', type: 'Functional', tags: [] })
 
-function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onClose, onSaved, onDeleted }) {
+function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, readOnly, onClose, onSaved, onDeleted }) {
   const toast = useToast()
   const confirm = useConfirm()
   const isPM = project.myRole === 'TEST_MANAGER'
@@ -326,14 +331,31 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const titleRef = useRef(null)
+  const original = useRef(JSON.stringify(form))
+
+  // A new case opened before the modules loaded gets the first module once they arrive.
+  useEffect(() => {
+    if (form && !form.moduleId && defaultModule) {
+      setForm((f) => ({ ...f, moduleId: defaultModule }))
+      original.current = JSON.stringify({ ...form, moduleId: defaultModule })
+    }
+  }, [defaultModule]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dirty = editing && form && JSON.stringify(form) !== original.current
+  const confirmLeave = async () => !dirty || confirm('Discard your changes?', 'What you typed in this case will be lost.', { danger: true, ok: 'Discard' })
+  const close = async () => { if (await confirmLeave()) onClose() }
 
   const startEdit = () => {
-    setForm({ moduleId: c.moduleId, title: c.title, preconditions: c.preconditions || '', steps: c.steps.length ? c.steps : [{ action: '', expected: '' }], priority: c.priority, type: c.type || '', tags: c.tags })
+    const f = { moduleId: c.moduleId, title: c.title, preconditions: c.preconditions || '', steps: c.steps.length ? c.steps : [{ action: '', expected: '' }], priority: c.priority, type: c.type || '', tags: c.tags }
+    original.current = JSON.stringify(f)
+    setForm(f)
     setEditing(true)
   }
 
-  const save = async (again = false) => {
+  const save = async () => {
+    if (busy) return
     if (!form.title.trim()) { setErr('Give the case a title'); titleRef.current?.focus(); return }
+    if (!form.moduleId) { setErr('Pick a module'); return }
     setBusy(true)
     setErr(null)
     try {
@@ -342,21 +364,23 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
         : await api(`/api/projects/${project.id}/cases`, { method: 'POST', body: form })
       toast(caseId ? `${saved.key} saved${saved.version > c.version ? ` as version ${saved.version}` : ''}` : `${saved.key} created`)
       if (caseId) { setData(saved); setEditing(false) }
-      if (again) setForm({ ...emptyCase(form.moduleId), tags: form.tags, priority: form.priority, type: form.type })
-      onSaved(saved, again)
+      onSaved(saved)
     } catch (e) { setErr(e.message) } finally { setBusy(false) }
   }
 
-  // Ctrl/Cmd+Enter saves
+  // Ctrl/Cmd+Enter saves; E edits while viewing
   useEffect(() => {
-    if (!editing) return
-    const h = (e) => { if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save() } }
+    const h = (e) => {
+      if (editing && (e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); save() }
+      const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)
+      if (!editing && !readOnly && c && !typing && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'e' && !document.querySelector('.modal')) { e.preventDefault(); startEdit() }
+    }
     window.addEventListener('keydown', h)
     return () => window.removeEventListener('keydown', h)
   })
 
   const act = async (path, msg) => {
-    try { setData(await api(path, { method: 'POST' })); toast(msg); onSaved(c, false) } catch (e) { toast(e.message, 'error') }
+    try { setData(await api(path, { method: 'POST' })); toast(msg); onSaved(c) } catch (e) { toast(e.message, 'error') }
   }
 
   if (caseId && !c) {
@@ -367,13 +391,12 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
     const setStep = (i, k, v) => setForm({ ...form, steps: form.steps.map((s, j) => (j === i ? { ...s, [k]: v } : s)) })
     const move = (i, d) => { const s = [...form.steps]; [s[i], s[i + d]] = [s[i + d], s[i]]; setForm({ ...form, steps: s }) }
     return (
-      <Drawer title={caseId ? `Edit ${c.key}` : 'New test case'} subtitle={project.key} onClose={onClose} width={720} footer={
+      <Drawer title={caseId ? `Edit ${c.key}` : 'New test case'} subtitle={project.key} onClose={close} width={720} footer={
         <>
           <span className="kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to save</span>
           <div className="row">
-            <button className="btn btn-ghost" onClick={() => (caseId ? setEditing(false) : onClose())}>Cancel</button>
-            {!caseId && <button className="btn btn-soft" disabled={busy} onClick={() => save(true)}>Save & add another</button>}
-            <button className="btn" disabled={busy} onClick={() => save()}>{busy ? 'Saving…' : 'Save'}</button>
+            <button className="btn btn-ghost" onClick={async () => { if (!(await confirmLeave())) return; if (caseId) { setEditing(false); setErr(null) } else onClose() }}>Cancel</button>
+            <button className="btn" disabled={busy} onClick={save}>{busy ? 'Saving…' : caseId ? 'Save' : 'Create case'}</button>
           </div>
         </>
       }>
@@ -409,7 +432,7 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
                   <div className="step-actions">
                     <button type="button" className="icon-btn" disabled={i === 0} onClick={() => move(i, -1)} aria-label="Move up">▲</button>
                     <button type="button" className="icon-btn" disabled={i === form.steps.length - 1} onClick={() => move(i, 1)} aria-label="Move down">▼</button>
-                    <button type="button" className="icon-btn" onClick={() => setForm({ ...form, steps: form.steps.filter((_, j) => j !== i) })} aria-label="Remove step">✕</button>
+                    <button type="button" className="icon-btn" disabled={form.steps.length === 1 && !s.action && !s.expected} onClick={() => setForm({ ...form, steps: form.steps.length === 1 ? [{ action: '', expected: '' }] : form.steps.filter((_, j) => j !== i) })} aria-label="Remove step">✕</button>
                   </div>
                 </div>
               ))}
@@ -426,8 +449,8 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
     <Drawer title={c.title} subtitle={`${c.key} · v${c.version}`} onClose={onClose} width={680} footer={
       <>
         <span className="muted small">Created by {c.createdBy?.name} · {fmtDateTime(c.createdAt)}</span>
-        <div className="row">
-          <Menu label="⋯" align="up" items={[
+        {!readOnly && <div className="row">
+          <Menu label="⋯" align="up-right" items={[
             c.status === 'ACTIVE'
               ? { label: 'Archive', onClick: () => act(`/api/cases/${c.id}/archive`, `${c.key} archived`) }
               : { label: 'Restore', onClick: () => act(`/api/cases/${c.id}/restore`, `${c.key} restored`) },
@@ -436,8 +459,8 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, onCl
               try { await api(`/api/cases/${c.id}`, { method: 'DELETE' }); toast(`${c.key} deleted`); onDeleted() } catch (e) { toast(e.message, 'error') }
             } },
           ]} />
-          <button className="btn" onClick={startEdit}>Edit</button>
-        </div>
+          <button className="btn" onClick={startEdit} title="Shortcut: E">Edit <kbd style={{ background: 'rgba(255,255,255,.15)', color: '#fff', borderColor: 'rgba(255,255,255,.3)' }}>E</kbd></button>
+        </div>}
       </>
     }>
       <div className="stack">

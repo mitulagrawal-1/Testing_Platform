@@ -1,8 +1,8 @@
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { api, useApi } from '../api.js'
-import { useAuth } from '../App.jsx'
-import { Empty, ErrorBox, Field, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
+import { api, refresh, useApi } from '../api.js'
+import { useAuth, useCrumbs } from '../App.jsx'
+import { Empty, ErrorBox, Field, Icon, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
 import { ProjectCard } from './Dashboard.jsx'
 
 export default function Projects() {
@@ -12,6 +12,8 @@ export default function Projects() {
   const [show, setShow] = useState('active')
   const [q, setQ] = useState('')
   const creating = params.get('new') === '1' && isManager
+  useCrumbs([{ label: 'Projects' }])
+  const archivedCount = (data || []).filter((p) => p.archived).length
 
   const list = (data || [])
     .filter((p) => (show === 'active' ? !p.archived : p.archived))
@@ -22,16 +24,16 @@ export default function Projects() {
       <div className="page-head">
         <div>
           <h1>Projects</h1>
-          <p>{isManager ? 'Every project in the workspace.' : 'Projects you are a member of.'}</p>
+          <p>{data ? `${data.length - archivedCount} active${archivedCount ? ` · ${archivedCount} archived` : ''} · ` : ''}{isManager ? 'every project in the workspace' : 'projects you are a member of'}</p>
         </div>
-        {isManager && <button className="btn" onClick={() => setParams({ new: '1' })}>+ New project</button>}
+        {isManager && <button className="btn" onClick={() => setParams({ new: '1' })}><Icon name="plus" size={15} /> New project</button>}
       </div>
       <div className="row row-wrap" style={{ marginBottom: 16 }}>
         <div className="search" style={{ width: 280 }}><input placeholder="Search projects" value={q} onChange={(e) => setQ(e.target.value)} /></div>
-        <Segmented value={show} onChange={setShow} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: 'Archived' }]} />
+        <Segmented value={show} onChange={setShow} options={[{ value: 'active', label: 'Active' }, { value: 'archived', label: `Archived${archivedCount ? ` ${archivedCount}` : ''}` }]} />
       </div>
       <ErrorBox error={error} onRetry={reload} />
-      {loading && !data ? <div className="card"><Skeleton rows={6} /></div> : list.length ? (
+      {loading ? <div className="card"><Skeleton rows={6} /></div> : list.length ? (
         <div className="grid-cards">{list.map((p) => <ProjectCard key={p.id} p={p} />)}</div>
       ) : (
         <div className="card">
@@ -64,10 +66,12 @@ function NewProject({ onClose }) {
 
   const submit = async (e) => {
     e.preventDefault()
+    if (!/^[A-Z][A-Z0-9]{1,9}$/.test(form.key)) { setError('The key needs 2–10 letters or digits and must start with a letter'); return }
     setBusy(true)
     setError(null)
     try {
-      const p = await api('/api/projects', { method: 'POST', body: form })
+      const p = await api('/api/projects', { method: 'POST', body: { ...form, name: form.name.trim() } })
+      refresh('/api/projects')
       toast(`Project ${p.key} created`)
       navigate(`/projects/${p.id}`)
     } catch (err) {

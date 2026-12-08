@@ -22,6 +22,12 @@ public class HealthController {
         this.jdbc = jdbc;
     }
 
+    /** Cheap liveness check that never touches the database (used to keep the server awake). */
+    @GetMapping("/ping")
+    public Map<String, String> ping() {
+        return Map.of("status", "ok");
+    }
+
     // Home page calls this to show "Backend OK / Database OK"
     @GetMapping("/health")
     public Map<String, Object> health() {

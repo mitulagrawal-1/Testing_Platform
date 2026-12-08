@@ -34,7 +34,7 @@ services:
       ADMIN_PASSWORD: manager-dev-pass
       ADMIN_NAME: Local Manager
       # Demo projects are for the deployed site only
-      SEED_SAMPLE_DATA: "false"
+      SEED_SAMPLE_DATA: "true"
 
 volumes:
   dbdata:

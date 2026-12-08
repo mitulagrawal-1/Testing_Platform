@@ -60,7 +60,17 @@ public class Access {
     /** The user's role in the project, or empty if they can't see it. */
     public Optional<Role> roleIn(AppUser u, Long projectId) {
         if (u.getRole() == Role.TEST_MANAGER) return Optional.of(Role.TEST_MANAGER);
-        return members.findByProjectIdAndUserId(projectId, u.getId()).map(m -> m.getRole());
+        // One request often checks the same project several times; ask the database once.
+        var attrs = org.springframework.web.context.request.RequestContextHolder.getRequestAttributes();
+        String key = "roleIn:" + u.getId() + ":" + projectId;
+        if (attrs != null) {
+            @SuppressWarnings("unchecked")
+            Optional<Role> cached = (Optional<Role>) attrs.getAttribute(key, org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+            if (cached != null) return cached;
+        }
+        Optional<Role> role = members.findByProjectIdAndUserId(projectId, u.getId()).map(m -> m.getRole());
+        if (attrs != null) attrs.setAttribute(key, role, org.springframework.web.context.request.RequestAttributes.SCOPE_REQUEST);
+        return role;
     }
 
     public boolean isManager(AppUser u, Long projectId) {
@@ -71,6 +81,13 @@ public class Access {
     public Project project(AppUser u, Long projectId) {
         Project p = projects.findById(projectId).orElseThrow(() -> notFound("Project"));
         if (roleIn(u, projectId).isEmpty()) throw notFound("Project");
+        return p;
+    }
+
+    /** A project the user can see and that is not archived (archived projects are read-only). */
+    public Project writableProject(AppUser u, Long projectId) {
+        Project p = project(u, projectId);
+        if (p.isArchived()) throw conflict("This project is archived. Restore it in Settings to make changes");
         return p;
     }
 

@@ -14,10 +14,12 @@ public class AuthController {
     private final AppUserRepository users;
     private final PasswordEncoder encoder;
     private final TokenService tokens;
+    private final AuthInterceptor auth;
     // Checked when the email is unknown, so "no such user" and "wrong password" take the same time.
     private final String dummyHash;
 
-    public AuthController(AppUserRepository users, PasswordEncoder encoder, TokenService tokens) {
+    public AuthController(AppUserRepository users, PasswordEncoder encoder, TokenService tokens, AuthInterceptor auth) {
+        this.auth = auth;
         this.users = users;
         this.encoder = encoder;
         this.tokens = tokens;
@@ -54,5 +56,6 @@ public class AuthController {
         }
         me.setPasswordHash(encoder.encode(body.newPassword()));
         users.save(me);
+        auth.forget(me.getId());
     }
 }

@@ -44,6 +44,6 @@ public class CorsConfig implements WebMvcConfigurer {
         // Every /api route needs a login token except these public ones.
         registry.addInterceptor(authInterceptor)
                 .addPathPatterns("/api/**")
-                .excludePathPatterns("/api/health", "/api/auth/login");
+                .excludePathPatterns("/api/health", "/api/ping", "/api/auth/login");
     }
 }

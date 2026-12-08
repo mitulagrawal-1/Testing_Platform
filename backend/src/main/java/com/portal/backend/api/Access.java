@@ -24,6 +24,15 @@ import java.util.stream.Collectors;
 @Component
 public class Access {
 
+    @jakarta.persistence.PersistenceContext
+    private jakarta.persistence.EntityManager em;
+
+    /** Re-reads the project with a row lock, so two people taking the next case/defect number never get the same one. */
+    public Project lockCounters(Project p) {
+        em.refresh(p, jakarta.persistence.LockModeType.PESSIMISTIC_WRITE);
+        return p;
+    }
+
     private final ProjectRepo projects;
     private final ProjectMemberRepo members;
     private final ModuleRepo modules;
@@ -146,7 +155,7 @@ public class Access {
     /** id -> {id, name, email} for showing names next to ids. */
     public Map<Long, Dto.UserRef> userRefs(Collection<Long> ids) {
         Set<Long> clean = ids.stream().filter(Objects::nonNull).collect(Collectors.toSet());
-        if (clean.isEmpty()) return Map.of();
+        if (clean.isEmpty()) return new HashMap<>(); // mutable maps allow get(null); Map.of() would throw
         return users.findAllById(clean).stream().map(Dto.UserRef::of)
                 .collect(Collectors.toMap(Dto.UserRef::id, Function.identity()));
     }

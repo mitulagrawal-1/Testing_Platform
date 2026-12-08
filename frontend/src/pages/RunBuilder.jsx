@@ -88,11 +88,12 @@ export default function RunBuilder() {
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>New test run</h1>
-          <p>Combine modules, tags and single cases. The run keeps this list as a snapshot.</p>
-        </div>
+        <div><h1>New test run</h1></div>
       </div>
+      {project.archived && <div className="banner" style={{ marginBottom: 14 }}>This project is archived, so no new runs can be created.</div>}
+      {!project.caseCount && (
+        <div className="banner" style={{ marginBottom: 14 }}>This project has no active test cases yet. <Link to={`/projects/${pid}?new=1`}>Write the first one</Link>.</div>
+      )}
 
       <div className="builder">
         <div className="builder-left">
@@ -109,7 +110,7 @@ export default function RunBuilder() {
           <section className="card card-pad stack">
             <StepTitle n={2} done={finalCases.length > 0}>Pick cases</StepTitle>
             <div className="pick-group">
-              <h4>By module <span className="muted small">includes sub-modules</span></h4>
+              <h4>By module</h4>
               {roots.length ? (
                 <div className="check-tree">
                   {[...byId.values()].sort((a, b) => modulePath(byId, a.id).localeCompare(modulePath(byId, b.id))).map((m) => (
@@ -168,7 +169,8 @@ export default function RunBuilder() {
           <section className="card card-pad stack">
             <StepTitle n={4} done={team.length > 0}>Team <span className="muted small" style={{ fontWeight: 400 }}>optional, you can assign later</span></StepTitle>
             <div className="people-pick">
-              {(members || []).map((m) => (
+              {/* Developers can't be on a run's team (the server rejects them). */}
+              {(members || []).filter((m) => m.role !== 'DEVELOPER').map((m) => (
                 <button type="button" key={m.userId} className={`person ${team.includes(m.userId) ? 'on' : ''}`}
                         onClick={() => setTeam((t) => (t.includes(m.userId) ? t.filter((x) => x !== m.userId) : [...t, m.userId]))}>
                   <Avatar name={m.name} size={24} />{m.name}
@@ -219,10 +221,6 @@ export default function RunBuilder() {
           </div>
         </section>
       </div>
-      {project.archived && <div className="banner" style={{ marginTop: 14 }}>This project is archived, so no new runs can be created.</div>}
-      {!project.caseCount && (
-        <div className="banner" style={{ marginTop: 14 }}>This project has no active test cases yet. <Link to={`/projects/${pid}?new=1`}>Write the first one</Link>.</div>
-      )}
     </>
   )
 }

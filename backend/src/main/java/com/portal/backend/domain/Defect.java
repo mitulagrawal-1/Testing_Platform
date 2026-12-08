@@ -6,7 +6,7 @@ import java.time.Instant;
 
 /** A bug logged against a failed case in a run, worked on by a developer and verified by a retest. */
 @Entity
-@Table(name = "defects", indexes = {
+@Table(name = "defects", uniqueConstraints = @UniqueConstraint(columnNames = {"project_id", "number"}), indexes = {
         @Index(name = "ix_defects_project", columnList = "project_id"),
         @Index(name = "ix_defects_assignee", columnList = "assignee_id"),
         @Index(name = "ix_defects_reporter", columnList = "reported_by"),

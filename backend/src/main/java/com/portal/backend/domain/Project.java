@@ -5,6 +5,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
+@org.hibernate.annotations.DynamicUpdate // a rename never writes back stale case/defect counters
 @Table(name = "projects")
 public class Project {
 

@@ -28,6 +28,12 @@ public class ApiErrors {
         return ResponseEntity.badRequest().body(Map.of("error", msg));
     }
 
+    /** Two requests raced for the same unique value (project key, tag name, number). */
+    @ExceptionHandler(org.springframework.dao.DataIntegrityViolationException.class)
+    public ResponseEntity<Map<String, String>> conflict(org.springframework.dao.DataIntegrityViolationException e) {
+        return ResponseEntity.status(409).body(Map.of("error", "That clashed with another change made at the same time. Try again"));
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, String>> unreadable(HttpMessageNotReadableException e) {
         return ResponseEntity.badRequest().body(Map.of("error", "Invalid request body"));

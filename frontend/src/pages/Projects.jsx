@@ -6,7 +6,7 @@ import { Empty, ErrorBox, Field, Icon, Modal, Segmented, Skeleton, useToast } fr
 import { ProjectCard } from './Dashboard.jsx'
 
 export default function Projects() {
-  const { isAdmin, isManager } = useAuth()
+  const { isManager } = useAuth()
   const { data, error, loading, reload } = useApi('/api/projects')
   const [params, setParams] = useSearchParams()
   const [show, setShow] = useState('active')
@@ -24,7 +24,6 @@ export default function Projects() {
       <div className="page-head">
         <div>
           <h1>Projects</h1>
-          <p>{data ? `${data.length - archivedCount} active${archivedCount ? ` · ${archivedCount} archived` : ''} · ` : ''}{isAdmin ? 'every project in the workspace' : 'projects you are a member of'}</p>
         </div>
         {isManager && <button className="btn" onClick={() => setParams({ new: '1' })}><Icon name="plus" size={15} /> New project</button>}
       </div>

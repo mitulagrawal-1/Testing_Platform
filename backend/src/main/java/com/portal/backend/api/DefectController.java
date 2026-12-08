@@ -34,13 +34,15 @@ public class DefectController {
     private final TestRunRepo runs;
     private final TestRunMemberRepo team;
     private final TestRunItemRepo items;
+    private final TestRunItemHistoryRepo history;
     private final DefectRepo defects;
     private final DefectEventRepo events;
     private final Notifier notifier;
 
     public DefectController(Access access, ProjectRepo projects, ProjectMemberRepo members, TestCaseRepo cases,
                             TestCaseVersionRepo versions, TestRunRepo runs, TestRunMemberRepo team, TestRunItemRepo items,
-                            DefectRepo defects, DefectEventRepo events, Notifier notifier) {
+                            TestRunItemHistoryRepo history, DefectRepo defects, DefectEventRepo events, Notifier notifier) {
+        this.history = history;
         this.access = access;
         this.projects = projects;
         this.members = members;
@@ -81,7 +83,15 @@ public class DefectController {
     @Transactional(readOnly = true)
     public List<Dto.DefectSummary> mine(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
         Set<Long> visible = access.visibleProjects(me).stream().map(Project::getId).collect(Collectors.toSet());
-        return summaries(defects.mine(me.getId()).stream().filter(d -> visible.contains(d.getProjectId())).toList());
+        // Developers also see unassigned open defects on their projects, so a "notify all developers" defect has an owner-to-be.
+        Set<Long> devProjects = members.findByUserId(me.getId()).stream().filter(m -> m.getRole() == Role.DEVELOPER)
+                .map(ProjectMember::getProjectId).filter(visible::contains).collect(Collectors.toSet());
+        Map<Long, Defect> out = new LinkedHashMap<>();
+        defects.mine(me.getId()).stream().filter(d -> visible.contains(d.getProjectId())).forEach(d -> out.put(d.getId(), d));
+        if (!devProjects.isEmpty()) {
+            defects.findByProjectIdInAndAssigneeIdIsNullAndStatusNot(devProjects, DefectStatus.CLOSED).forEach(d -> out.putIfAbsent(d.getId(), d));
+        }
+        return summaries(out.values().stream().sorted(Comparator.comparing(Defect::getUpdatedAt).reversed()).toList());
     }
 
     /** Developers on a project, for the "assign to" picker. */
@@ -109,9 +119,10 @@ public class DefectController {
         TestRun r = access.run(me, i.getRunId());
         Project p = access.writableProject(me, r.getProjectId());
         if (i.getResult() != Result.FAILED) throw Access.bad("Mark the case as Failed before logging a defect");
+        if (hasActiveDefect(i.getId())) throw Access.conflict("This case already has an open defect. Failing its retest reopens that defect");
         if (body.assigneeId() != null) requireDeveloper(p.getId(), body.assigneeId());
 
-        Defect d = new Defect(p.getId(), p.nextDefectNumber(), i.getTestCaseId(), r.getId(), i.getId(), me.getId());
+        Defect d = new Defect(p.getId(), access.lockCounters(p).nextDefectNumber(), i.getTestCaseId(), r.getId(), i.getId(), me.getId());
         d.setTitle(body.title().trim());
         d.setDescription(Access.clean(body.description()));
         d.setSeverity(body.severity() == null ? Priority.MEDIUM : body.severity());
@@ -201,8 +212,10 @@ public class DefectController {
         if (!isReporter(me, d) && !access.isManager(me, d.getProjectId())) throw Access.forbidden("Only the reporter or a Test Manager can close a defect");
         if (d.getStatus() == DefectStatus.CLOSED) return detail(me, d);
         String note = body == null ? null : Access.clean(body.note());
+        boolean wasFixed = d.getStatus() == DefectStatus.FIXED;
         d.setStatus(DefectStatus.CLOSED);
         events.save(new DefectEvent(d.getId(), me.getId(), "CLOSED", note));
+        if (wasFixed) withdrawRetest(d, me, "Defect closed by " + me.getName() + " without a retest");
         notifier.send(d.getAssigneeId(), me.getId(), "DEFECT_CLOSED", keyOf(d) + " was closed by " + me.getName(),
                 note == null ? d.getTitle() : note, link(d));
         return detail(me, d);
@@ -215,7 +228,9 @@ public class DefectController {
         if (!isReporter(me, d) && !access.isManager(me, d.getProjectId())) throw Access.forbidden("Only the reporter or a Test Manager can reopen a defect");
         if (d.getStatus() != DefectStatus.FIXED && d.getStatus() != DefectStatus.CLOSED) throw Access.conflict("Only fixed or closed defects can be reopened");
         String note = Access.required(body == null ? null : body.note(), "A reason for reopening");
+        boolean wasFixed = d.getStatus() == DefectStatus.FIXED;
         reopenWith(d, me, "REOPENED", note);
+        if (wasFixed) withdrawRetest(d, me, "Defect reopened by " + me.getName() + " before the retest");
         return detail(me, d);
     }
 
@@ -226,7 +241,7 @@ public class DefectController {
         String note = Access.required(body == null ? null : body.note(), "Comment");
         events.save(new DefectEvent(d.getId(), me.getId(), "COMMENT", note));
         d.touch();
-        notifier.send(List.of(d.getReportedBy(), d.getAssigneeId() == null ? -1L : d.getAssigneeId()), me.getId(),
+        notifier.send(java.util.Arrays.asList(d.getReportedBy(), d.getAssigneeId()), me.getId(),
                 "DEFECT_COMMENT", me.getName() + " commented on " + keyOf(d), note, link(d));
         return detail(me, d);
     }
@@ -249,6 +264,36 @@ public class DefectController {
         }
     }
 
+    /**
+     * Completes a retest run once nothing in it is waiting: every case has a result and no defect in it is still
+     * waiting for its verdict. A later fix reopens the same run. Returns true if the run was completed now.
+     */
+    public boolean settleRetestRun(TestRun r) {
+        if (r.getKind() != RunKind.RETEST || r.getStatus() == RunStatus.COMPLETED) return false;
+        List<TestRunItem> its = items.findByRunId(r.getId());
+        if (its.isEmpty()) return false;
+        boolean untested = its.stream().anyMatch(i -> i.getResult() == Result.UNTESTED || i.getResult() == Result.RETEST);
+        if (untested) return false;
+        boolean awaiting = defects.findByRetestItemIdIn(its.stream().map(TestRunItem::getId).toList()).stream()
+                .anyMatch(d -> d.getStatus() == DefectStatus.FIXED);
+        if (awaiting) return false;
+        r.setStatus(RunStatus.COMPLETED);
+        r.setClosedAt(java.time.Instant.now());
+        return true;
+    }
+
+    /** Cleans up retest runs left open by earlier versions (a failed retest never completed its run). */
+    @org.springframework.context.event.EventListener(org.springframework.boot.context.event.ApplicationReadyEvent.class)
+    public void settleOpenRetestRuns() {
+        runs.findAll().stream().filter(r -> r.getKind() == RunKind.RETEST).forEach(this::settleRetestRun);
+    }
+
+    /** True if the case in this run already has a defect that isn't closed (logged from it or being retested in it). */
+    public boolean hasActiveDefect(Long itemId) {
+        return defects.findByRunItemIdInOrRetestItemIdIn(List.of(itemId), List.of(itemId)).stream()
+                .anyMatch(d -> d.getStatus() != DefectStatus.CLOSED);
+    }
+
     /** Light defect refs for the cases of one run. */
     public List<Map<String, Object>> forItems(Collection<Long> itemIds) {
         if (itemIds.isEmpty()) return List.of();
@@ -256,6 +301,7 @@ public class DefectController {
         Map<Long, Project> projById = projects.findAllById(list.stream().map(Defect::getProjectId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Project::getId, Function.identity()));
         Set<Long> ids = new HashSet<>(itemIds);
+        Map<Long, Dto.UserRef> refs = access.userRefs(list.stream().map(Defect::getAssigneeId).collect(Collectors.toSet()));
         return list.stream().sorted(Comparator.comparing(Defect::getNumber)).map(d -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("id", d.getId());
@@ -264,7 +310,7 @@ public class DefectController {
             m.put("status", d.getStatus());
             m.put("severity", d.getSeverity());
             m.put("itemId", ids.contains(d.getRunItemId()) ? d.getRunItemId() : d.getRetestItemId());
-            m.put("assignee", access.userRef(d.getAssigneeId()));
+            m.put("assignee", d.getAssigneeId() == null ? null : refs.get(d.getAssigneeId()));
             return m;
         }).toList();
     }
@@ -280,6 +326,24 @@ public class DefectController {
     }
 
     /**
+     * The defect left FIXED without a retest verdict (closed or reopened by hand): take its case out of the
+     * tester's queue so the retest run doesn't stay open forever, then let the run complete if nothing else waits.
+     */
+    private void withdrawRetest(Defect d, AppUser me, String why) {
+        if (d.getRetestItemId() == null) return;
+        TestRunItem ri = items.findById(d.getRetestItemId()).orElse(null);
+        if (ri == null) return;
+        boolean othersWaiting = defects.findByRetestItemId(ri.getId()).stream()
+                .anyMatch(o -> !o.getId().equals(d.getId()) && o.getStatus() == DefectStatus.FIXED);
+        boolean pending = ri.getResult() == Result.UNTESTED || ri.getResult() == Result.RETEST;
+        if (pending && !othersWaiting) {
+            ri.record(Result.SKIPPED, why, null, me.getId());
+            history.save(new TestRunItemHistory(ri));
+        }
+        runs.findById(ri.getRunId()).ifPresent(this::settleRetestRun);
+    }
+
+    /**
      * Adds the defect's case to the open retest run of the run it was found in (making one if needed), assigned
      * to the reporter. Retests of retests stay under the original routine run.
      */
@@ -289,8 +353,9 @@ public class DefectController {
                 : source.getKind() == RunKind.RETEST && source.getParentRunId() != null ? source.getParentRunId() : source.getId();
         TestRun parent = parentId == null ? null : runs.findById(parentId).orElse(null);
 
-        TestRun rr = runs.findByProjectIdAndKindAndStatusNotOrderByCreatedAtDesc(d.getProjectId(), RunKind.RETEST, RunStatus.COMPLETED)
-                .stream().filter(x -> Objects.equals(x.getParentRunId(), parentId)).findFirst().orElse(null);
+        // One retest sub-run per routine run: it completes when nothing is waiting and reopens for the next fix.
+        TestRun rr = parentId == null ? null
+                : runs.findByParentRunIdAndKindOrderByCreatedAtDesc(parentId, RunKind.RETEST).stream().findFirst().orElse(null);
         if (rr == null) {
             String name = "Retest: " + (parent == null ? "fixed defects" : parent.getName());
             rr = new TestRun(d.getProjectId(), name.length() > 200 ? name.substring(0, 200) : name, d.getReportedBy());
@@ -300,7 +365,10 @@ public class DefectController {
             rr.setDescription("Cases whose defects a developer has fixed. Passing a case closes its defect; failing it reopens the defect.");
             rr = runs.save(rr);
         }
-        if (rr.getStatus() == RunStatus.COMPLETED) rr.setStatus(RunStatus.IN_PROGRESS);
+        if (rr.getStatus() == RunStatus.COMPLETED) {
+            rr.setStatus(RunStatus.IN_PROGRESS);
+            rr.setClosedAt(null);
+        }
         Long runId = rr.getId();
         if (team.findByRunId(runId).stream().noneMatch(m -> m.getUserId().equals(d.getReportedBy()))) {
             team.save(new TestRunMember(runId, d.getReportedBy()));

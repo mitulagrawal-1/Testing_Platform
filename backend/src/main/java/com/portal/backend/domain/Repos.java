@@ -58,13 +58,14 @@ public final class Repos {
         List<TestRun> findByIdIn(Collection<Long> ids);
         List<TestRun> findByProjectIdIn(Collection<Long> projectIds);
         List<TestRun> findByParentRunIdOrderByCreatedAtDesc(Long parentRunId);
-        List<TestRun> findByProjectIdAndKindAndStatusNotOrderByCreatedAtDesc(Long projectId, Enums.RunKind kind, Enums.RunStatus status);
+        List<TestRun> findByParentRunIdAndKindOrderByCreatedAtDesc(Long parentRunId, Enums.RunKind kind);
     }
 
     public interface TestRunMemberRepo extends JpaRepository<TestRunMember, Long> {
         List<TestRunMember> findByRunId(Long runId);
         List<TestRunMember> findByRunIdIn(Collection<Long> runIds);
         List<TestRunMember> findByUserId(Long userId);
+        void deleteByRunIdInAndUserId(Collection<Long> runIds, Long userId);
         void deleteByRunId(Long runId);
     }
 
@@ -73,6 +74,8 @@ public final class Repos {
         List<TestRunItem> findByRunIdIn(Collection<Long> runIds);
         List<TestRunItem> findByAssigneeId(Long assigneeId);
         boolean existsByTestCaseId(Long testCaseId);
+        List<TestRunItem> findByTestCaseIdIn(Collection<Long> testCaseIds);
+        List<TestRunItem> findByAssigneeIdAndRunIdIn(Long assigneeId, Collection<Long> runIds);
         void deleteByRunId(Long runId);
         Optional<TestRunItem> findByRunIdAndTestCaseId(Long runId, Long testCaseId);
     }
@@ -80,6 +83,9 @@ public final class Repos {
     public interface DefectRepo extends JpaRepository<Defect, Long> {
         List<Defect> findByProjectIdOrderByCreatedAtDesc(Long projectId);
         List<Defect> findByRetestItemId(Long retestItemId);
+        List<Defect> findByProjectIdAndAssigneeId(Long projectId, Long assigneeId);
+        List<Defect> findByProjectIdInAndAssigneeIdIsNullAndStatusNot(Collection<Long> projectIds, Enums.DefectStatus status);
+        List<Defect> findByRetestItemIdIn(Collection<Long> retestItemIds);
         List<Defect> findByRunItemIdInOrRetestItemIdIn(Collection<Long> runItemIds, Collection<Long> retestItemIds);
         boolean existsByRunIdOrRetestRunId(Long runId, Long retestRunId);
 

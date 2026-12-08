@@ -37,7 +37,7 @@ export function ToastProvider({ children }) {
 
 // Escape closes only the top-most overlay (a confirm over a drawer closes the confirm).
 const overlayStack = []
-function useEscape(onClose) {
+export function useEscape(onClose) {
   const ref = useRef(onClose)
   ref.current = onClose
   useEffect(() => {

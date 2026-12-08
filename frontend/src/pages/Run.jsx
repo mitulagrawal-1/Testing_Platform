@@ -17,6 +17,9 @@ export default function Run() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const { data, error, reload, setData } = useApi(`/api/runs/${rid}`)
+  // The latest run data, for callbacks that fire after an async save.
+  const dataRef = useRef(data)
+  dataRef.current = data
 
   const [tab, setTab] = useState('cases')
   const [scope, setScope] = useState('all')
@@ -91,6 +94,16 @@ export default function Run() {
     if (!firstOpen) return
     if (firstOpen.assignee?.id !== user.id && scope === 'mine') setScope('all')
     setParam('item', firstOpen.id)
+  }
+  // The last case in the list was saved: close the drawer, and offer to close the run once every case has a result.
+  const finish = async (saved) => {
+    setParam('item', null)
+    if (saved?.runStatus === 'COMPLETED') { toast('Retest run complete. Every fix has a verdict'); reload(); return }
+    const d = dataRef.current
+    if (!d || d.run.kind !== 'ROUTINE' || !d.permissions.canClose || d.items.some(isOpen)) return
+    if (await confirm('Every case has a result', `Close "${d.run.name}" now? It becomes read-only; a Test Manager can reopen it.`, { ok: 'Close run' })) {
+      act(`/api/runs/${rid}/close`, 'Run completed')
+    }
   }
   const deleteRun = async () => {
     if (!(await confirm('Delete this run?', 'All of its results are removed. This cannot be undone.', { danger: true, ok: 'Delete' }))) return
@@ -279,7 +292,7 @@ export default function Run() {
 
       {itemId && (
         <Execute key={itemId} itemId={itemId} canWork={can.canWork} order={items.length && items.some((i) => i.id === itemId) ? items : data.items}
-                 onNavigate={(id) => setParam('item', id)} onClose={() => setParam('item', null)} onSaved={syncSoon}
+                 onNavigate={(id) => setParam('item', id)} onClose={() => setParam('item', null)} onSaved={syncSoon} onFinished={finish}
                  onPatch={(id, change) => setData((d) => {
                    const items = d.items.map((i) => (i.id === id ? { ...i, ...change, executedBy: { id: user.id, name: user.name }, executedAt: new Date().toISOString() } : i))
                    return {
@@ -311,7 +324,7 @@ function countsOf(items) {
 
 /* ---------------- execute one case (workflow 5) ---------------- */
 
-function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch }) {
+function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch, onFinished }) {
   const toast = useToast()
   const { data: item, error, setData } = useApi(`/api/run-items/${itemId}`)
   const [result, setResult] = useState(null)
@@ -361,12 +374,13 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     else setBusy(true)
     api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink } })
       .then((saved) => {
-        toast(moving ? `${key}: ${RESULT_LABELS[result]}` : `${key}: ${RESULT_LABELS[result]}. Every case in this list now has a result`)
-        if (!moving) setData(saved)
+        toast(`${key}: ${RESULT_LABELS[result]}`)
+        // Nothing left to open in this list: close the drawer (and offer to close the run).
+        if (!moving) onFinished(saved)
       })
       .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
       .finally(() => { setBusy(false); onSaved() })
-  }, [result, needsComment, comment, bugLink, itemId, item, nextOpen, onNavigate, onPatch, onSaved, setData, toast])
+  }, [result, needsComment, comment, bugLink, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
 
   // Saves a Failed result here (without moving on) and opens the defect form.
   const saveAndLog = async () => {
@@ -411,10 +425,10 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
         </div>
         {canWork && (
           <div className="row">
-            {result === 'FAILED' && item.result !== 'FAILED' && (
+            {result === 'FAILED' && item.result !== 'FAILED' && !item.defects.some((d) => d.status !== 'CLOSED') && (
               <button className="btn btn-ghost" disabled={busy} onClick={saveAndLog} title="Save the failure and log a defect for a developer"><Icon name="bug" size={14} /> Save & log defect</button>
             )}
-            <button className="btn" disabled={busy || !result} onClick={() => save(true)} title="Enter">{busy ? 'Saving…' : nextOpen ? 'Save & next →' : 'Save'}</button>
+            <button className="btn" disabled={busy || !result} onClick={() => save(true)} title="Enter">{busy ? 'Saving…' : nextOpen ? 'Save & next →' : 'Save & close'}</button>
           </div>
         )}
       </>
@@ -498,6 +512,9 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
           setLogging(false)
           setData({ ...item, defects: [...item.defects, { id: d.defect.id, key: d.defect.key, title: d.defect.title, status: d.defect.status, assignee: d.defect.assignee }] })
           onSaved()
+          // The failure is recorded and handed to a developer: carry on with the next case.
+          if (nextOpen) onNavigate(nextOpen.id)
+          else onFinished(item)
         }} />
       )}
     </Drawer>
@@ -509,7 +526,9 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
 function AssignModal({ data, onClose, onDone }) {
   const toast = useToast()
   const { run, items } = data
-  const { data: members } = useApi(`/api/projects/${run.projectId}/members`)
+  const { data: allMembers } = useApi(`/api/projects/${run.projectId}/members`)
+  // Developers fix defects; they don't execute runs.
+  const members = useMemo(() => allMembers && allMembers.filter((m) => m.role !== 'DEVELOPER'), [allMembers])
   const [team, setTeam] = useState(run.team.map((p) => p.id))
   const [mode, setMode] = useState('even')
   const [one, setOne] = useState(run.team[0]?.id || null)

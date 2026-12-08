@@ -1,9 +1,9 @@
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, Navigate, NavLink, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import {
   api, cachedEntries, clearCache, getToken, prefetch, setToken, useApi, usePending, AUTH_EXPIRED, ROLE_LABELS,
 } from './api.js'
-import { Avatar, Icon, Menu, Spinner } from './ui/ui.jsx'
+import { Avatar, ErrorBox, Icon, Menu, Spinner, useEscape } from './ui/ui.jsx'
 import Login from './pages/Login.jsx'
 import Dashboard from './pages/Dashboard.jsx'
 import Projects from './pages/Projects.jsx'
@@ -30,12 +30,18 @@ export function useCrumbs(items) {
 export default function App() {
   const [user, setUser] = useState(null)
   const [checking, setChecking] = useState(!!getToken())
+  const [bootError, setBootError] = useState(null)
 
-  // Restore the session from a saved token.
-  useEffect(() => {
-    if (!getToken()) return
-    api('/api/auth/me').then(setUser).catch(() => setToken(null)).finally(() => setChecking(false))
+  // Restore the session from a saved token. Only a 401 means the token is bad; anything else
+  // (server waking up, 502) keeps it so the user can retry without logging in again.
+  const restore = useCallback(() => {
+    setBootError(null)
+    setChecking(true)
+    api('/api/auth/me').then(setUser)
+      .catch((e) => (e.status === 401 ? setToken(null) : setBootError(e)))
+      .finally(() => setChecking(false))
   }, [])
+  useEffect(() => { if (getToken()) restore() }, [restore])
 
   // Any 401 from the API logs us out.
   useEffect(() => {
@@ -47,6 +53,16 @@ export default function App() {
   const logout = () => { clearCache(); setToken(null); setUser(null) }
 
   if (checking) return <div className="boot"><Spinner label="Loading…" /></div>
+  if (bootError) {
+    return (
+      <div className="boot">
+        <div className="stack" style={{ alignItems: 'center' }}>
+          <ErrorBox error={bootError} onRetry={restore} />
+          <button className="link-btn" onClick={() => { setToken(null); setBootError(null) }}>Log in again</button>
+        </div>
+      </div>
+    )
+  }
 
   if (!user) {
     return <Login onLogin={({ token, user: u }) => { clearCache(); setToken(token); setUser(u) }} />
@@ -124,9 +140,6 @@ function Shell({ children }) {
           <div className="brand" onClick={() => navigate('/')}>
             <span className="brand-mark">✓</span> TestPortal
           </div>
-          <button className="side-search" onClick={() => setPalette(true)}>
-            <Icon name="search" size={15} /><span>Search</span><kbd>Ctrl K</kbd>
-          </button>
           <nav className="side-nav">
             <NavLink to="/" end><span className="ni"><Icon name="home" /></span>Dashboard</NavLink>
             <NavLink to="/projects" end><span className="ni"><Icon name="grid" /></span>Projects</NavLink>
@@ -174,8 +187,9 @@ function Shell({ children }) {
                 </span>
               ))}
             </nav>
-            <button className="btn btn-ghost btn-sm hide-sm" onClick={() => setPalette(true)}>
-              <Icon name="search" size={14} /> Jump to… <kbd>Ctrl K</kbd>
+            {/* The only search button (the sidebar one was a duplicate); icon-only on small screens. */}
+            <button className="btn btn-ghost btn-sm" onClick={() => setPalette(true)} aria-label="Search">
+              <Icon name="search" size={14} /><span className="hide-sm"> Jump to… <kbd>Ctrl K</kbd></span>
             </button>
             <Bell />
           </header>
@@ -269,8 +283,9 @@ function Palette({ projects, onClose }) {
     if (e.key === 'ArrowDown') { e.preventDefault(); setSel((s) => Math.min(filtered.length - 1, s + 1)) }
     else if (e.key === 'ArrowUp') { e.preventDefault(); setSel((s) => Math.max(0, s - 1)) }
     else if (e.key === 'Enter' && filtered[sel]) { e.preventDefault(); choose(filtered[sel]) }
-    else if (e.key === 'Escape') { e.preventDefault(); onClose() }
   }
+  // Join the overlay stack so Esc closes only the palette, not a drawer open underneath.
+  useEscape(onClose)
 
   // Close when the route changes underneath (e.g. browser back).
   const first = useRef(location.key)

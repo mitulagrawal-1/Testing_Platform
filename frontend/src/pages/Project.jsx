@@ -30,7 +30,7 @@ export default function Project() {
 
   return (
     <>
-      {isDev && <div className="dev-banner">You're a developer on this project: you can read test cases and runs, and work on the defects assigned to you.</div>}
+      {/* Counts live on the tabs and the create buttons inside them, so the header stays minimal. */}
       <div className="proj-head">
         <span className="proj-badge">{project.key.slice(0, 4)}</span>
         <div className="proj-title">
@@ -39,21 +39,7 @@ export default function Project() {
             {project.archived && <span className="pill run-not_started">Archived · read-only</span>}
           </div>
           {project.description && <p>{project.description}</p>}
-          <div className="proj-stats">
-            <span><b>{project.caseCount}</b> active cases</span>
-            <span><b>{project.moduleCount}</b> modules</span>
-            <span><b>{project.activeRuns}</b> active runs</span>
-            {project.myOpen > 0 && <Link to="/" style={{ fontWeight: 600 }}>{project.myOpen} waiting for you</Link>}
-            {project.openDefects > 0 && <Link to={`/projects/${pid}/defects`}>{project.openDefects} open defect{project.openDefects === 1 ? '' : 's'}</Link>}
-            <span className={`badge-role ${isPM ? 'mgr' : isDev ? 'dev' : ''}`}>You: {ROLE_LABELS[project.myRole] || 'Tester'}</span>
-          </div>
         </div>
-        {!project.archived && !isDev && (
-          <div className="page-actions">
-            <Link to={`/projects/${pid}?new=1`} className="btn btn-ghost"><Icon name="plus" size={15} /> Test case</Link>
-            <Link to={`/projects/${pid}/runs/new`} className="btn"><Icon name="play" size={14} /> New test run</Link>
-          </div>
-        )}
       </div>
       <nav className="tabs">
         <NavLink to={`/projects/${pid}`} end><Icon name="list" size={15} />Test cases<span className="tab-count">{project.caseCount}</span></NavLink>
@@ -69,7 +55,7 @@ export default function Project() {
         <Route path="defects" element={<ProjectDefects project={project} />} />
         <Route path="tags" element={<TagsTab project={project} />} />
         <Route path="members" element={<MembersTab project={project} />} />
-        {isPM && <Route path="settings" element={<SettingsTab project={project} onChange={reload} />} />}
+        {isPM && <Route path="settings" element={<SettingsTab project={project} />} />}
         <Route path="*" element={<Empty icon="?" title="Nothing here"><Link to={`/projects/${pid}`}>Back to test cases</Link></Empty>} />
       </Routes>
     </>
@@ -206,7 +192,8 @@ function MembersTab({ project }) {
                   <div className="muted small">{m.email}</div>
                 </div>
                 {isPM && !fixed && !project.archived ? (
-                  <Segmented size="sm" value={m.role} onChange={(r) => changeRole(m, r)} options={[
+                  // Managers can't change their own role (the server refuses); only a Super Admin can.
+                  <Segmented size="sm" value={m.role} disabled={m.userId === user.id && !isAdmin} onChange={(r) => changeRole(m, r)} options={[
                     { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' },
                   ]} />
                 ) : <span className={`badge-role ${m.role === 'DEVELOPER' ? 'dev' : m.role === 'TEST_MANAGER' || fixed ? 'mgr' : ''}`}>{m.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : ROLE_LABELS[m.role]}</span>}
@@ -338,7 +325,7 @@ function InviteMember({ project, onBack, onClose, onDone }) {
 
 /* ---------------- settings ---------------- */
 
-function SettingsTab({ project, onChange }) {
+function SettingsTab({ project }) {
   const toast = useToast()
   const confirm = useConfirm()
   const [form, setForm] = useState({ name: project.name, description: project.description || '' })
@@ -351,7 +338,6 @@ function SettingsTab({ project, onChange }) {
       setCached(`/api/projects/${project.id}`, await api(`/api/projects/${project.id}`, { method: 'PUT', body }))
       refresh('/api/projects')
       toast(msg)
-      onChange()
     } catch (e) { toast(e.message, 'error') } finally { setBusy(false) }
   }
 

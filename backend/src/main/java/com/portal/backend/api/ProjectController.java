@@ -6,6 +6,7 @@ import com.portal.backend.auth.AuthInterceptor;
 import com.portal.backend.auth.RequireRole;
 import com.portal.backend.auth.Role;
 import com.portal.backend.domain.Enums.CaseStatus;
+import com.portal.backend.domain.Enums.DefectStatus;
 import com.portal.backend.domain.Enums.Result;
 import com.portal.backend.domain.Enums.RunStatus;
 import com.portal.backend.domain.Project;
@@ -39,10 +40,13 @@ public class ProjectController {
     private final AppUserRepository users;
     private final org.springframework.security.crypto.password.PasswordEncoder encoder;
     private final DefectRepo defects;
+    private final TestRunMemberRepo team;
 
     public ProjectController(Access access, ProjectRepo projects, ProjectMemberRepo members, ModuleRepo modules,
                              TestCaseRepo cases, TestRunRepo runs, TestRunItemRepo items, AppUserRepository users,
-                             org.springframework.security.crypto.password.PasswordEncoder encoder, DefectRepo defects) {
+                             org.springframework.security.crypto.password.PasswordEncoder encoder, DefectRepo defects,
+                             TestRunMemberRepo team) {
+        this.team = team;
         this.defects = defects;
         this.encoder = encoder;
         this.access = access;
@@ -146,7 +150,9 @@ public class ProjectController {
             if (role == Role.DEVELOPER && !Access.isAdmin(me)) throw Access.forbidden("Only a Super Admin can add developers");
             String name = Access.required(body.name(), "Name");
             if (body.password() == null || body.password().length() < 8) throw Access.bad("Give a temporary password of 8+ characters");
-            u = users.save(new AppUser(email, name, encoder.encode(body.password()), role));
+            // A project-level manager can't mint global Test Manager accounts: new accounts are testers globally.
+            Role accountRole = role == Role.TEST_MANAGER && !Access.isAdmin(me) && me.getRole() != Role.TEST_MANAGER ? Role.TESTER : role;
+            u = users.save(new AppUser(email, name, encoder.encode(body.password()), accountRole));
         }
         role = memberRole(me, u, role);
         if (members.findByProjectIdAndUserId(p.getId(), u.getId()).isEmpty()) {
@@ -222,7 +228,19 @@ public class ProjectController {
         access.managedProject(me, id);
         if (userId.equals(me.getId()) && !Access.isAdmin(me)) throw Access.bad("You can't remove yourself from the project");
         protectAdmin(me, userId);
-        members.findByProjectIdAndUserId(id, userId).ifPresent(members::delete);
+        var membership = members.findByProjectIdAndUserId(id, userId).orElse(null);
+        if (membership == null) return memberViews(id);
+        if (membership.getRole() == Role.DEVELOPER && !Access.isAdmin(me)) throw Access.forbidden("Only a Super Admin can remove developers");
+        members.delete(membership);
+        // Don't leave their work stranded: take them off open runs and hand back their untested cases and open defects.
+        List<Long> openRuns = runs.findByProjectIdOrderByCreatedAtDesc(id).stream()
+                .filter(r -> r.getStatus() != RunStatus.COMPLETED).map(TestRun::getId).toList();
+        if (!openRuns.isEmpty()) {
+            team.deleteByRunIdInAndUserId(openRuns, userId);
+            items.findByAssigneeIdAndRunIdIn(userId, openRuns).forEach(i -> i.setAssigneeId(null));
+        }
+        defects.findByProjectIdAndAssigneeId(id, userId).stream()
+                .filter(d -> d.getStatus() != DefectStatus.CLOSED).forEach(d -> d.setAssigneeId(null));
         return memberViews(id);
     }
 

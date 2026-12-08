@@ -47,7 +47,8 @@ export default function CasesTab({ project, onChange }) {
   const moduleId = params.get('module') ? Number(params.get('module')) : null
   const tag = params.get('tag')
   const openCase = params.get('case')
-  const creating = params.get('new') === '1'
+  // A case needs a module, so ?new=1 waits for the modules and is ignored when there are none.
+  const creating = params.get('new') === '1' && mods.data?.length > 0
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('ACTIVE')
   const [prio, setPrio] = useState('')
@@ -66,6 +67,14 @@ export default function CasesTab({ project, onChange }) {
     && (!q || `${c.key} ${c.title}`.toLowerCase().includes(q.toLowerCase()))), [casesApi.data, status, inModules, tag, prio, q])
 
   useEffect(() => { setSelected(new Set()) }, [moduleId, tag, status, prio, q])
+  // Cases archived or deleted elsewhere (e.g. from the drawer) must drop out of the bulk selection.
+  useEffect(() => {
+    setSelected((s) => {
+      const ids = new Set(list.map((c) => c.id))
+      const kept = [...s].filter((id) => ids.has(id))
+      return kept.length === s.size ? s : new Set(kept)
+    })
+  }, [list])
 
   const reloadAll = () => { mods.reload(); casesApi.reload(); tagsApi.reload(); onChange?.(); refresh('/api/projects') }
   const readOnly = project.archived
@@ -85,6 +94,9 @@ export default function CasesTab({ project, onChange }) {
 
   const [tagModal, setTagModal] = useState(null) // 'add' | 'remove'
   const noModules = mods.data && mods.data.length === 0
+  useEffect(() => {
+    if (noModules && params.get('new') === '1') setParams((p) => { const n = new URLSearchParams(p); n.delete('new'); return n }, { replace: true })
+  }, [noModules, params, setParams])
 
   return (
     <div className="workspace">
@@ -177,8 +189,14 @@ export default function CasesTab({ project, onChange }) {
                 if (!(await confirm(`Delete ${selected.size} case${selected.size === 1 ? '' : 's'}?`, 'This cannot be undone. Cases that are used in runs are skipped; archive those instead.', { danger: true, ok: 'Delete' }))) return
                 const res = await Promise.allSettled([...selected].map((id) => api(`/api/cases/${id}`, { method: 'DELETE' })))
                 const ok = res.filter((r) => r.status === 'fulfilled').length
-                const skipped = res.length - ok
-                toast(`${ok} deleted${skipped ? `, ${skipped} skipped (used in runs: archive those instead)` : ''}`, skipped && !ok ? 'error' : 'ok')
+                // Only a 409 means "used in runs"; anything else is a real error worth showing.
+                const failed = res.filter((r) => r.status === 'rejected').map((r) => r.reason)
+                const inUse = failed.filter((e) => e.status === 409).length
+                const other = failed.filter((e) => e.status !== 409)
+                const parts = [`${ok} deleted`]
+                if (inUse) parts.push(`${inUse} skipped (used in runs: archive those instead)`)
+                if (other.length) parts.push(`${other.length} failed: ${other[0].message}`)
+                toast(parts.join(', '), other.length || (failed.length && !ok) ? 'error' : 'ok')
                 setSelected(new Set())
                 reloadAll()
               }}>Delete</button>

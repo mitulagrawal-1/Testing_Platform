@@ -65,6 +65,8 @@ public class TestRunItem {
     /** Puts the case back in the queue for another attempt (past attempts stay in the history). */
     public void resetForRetest(Long assignee, int version) {
         this.result = Enums.Result.UNTESTED;
+        this.comment = null;
+        this.bugLink = null;
         this.assigneeId = assignee;
         this.caseVersion = version;
     }

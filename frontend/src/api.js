@@ -69,7 +69,8 @@ export async function api(path, { method = 'GET', body } = {}) {
 
     const data = res.status === 204 ? null : await res.json().catch(() => null)
     if (!res.ok) {
-      if (res.status === 401 && path !== '/api/auth/login') {
+      // A late 401 for an old token must not log out a newer session.
+      if (res.status === 401 && path !== '/api/auth/login' && token && getToken() === token) {
         setToken(null)
         window.dispatchEvent(new Event(AUTH_EXPIRED))
       }
@@ -105,15 +106,27 @@ export const peek = (path) => cache.get(path)
 /** Every cached [path, data] pair (used by the search palette). */
 export const cachedEntries = () => [...cache.entries()]
 
-export const clearCache = () => { cache.clear(); inflight.clear(); listeners.forEach((_, p) => notify(p)) }
+// Bumped on logout/login so requests started for the previous session can't write into the cache.
+let generation = 0
 
-function fetchShared(path) {
-  if (!inflight.has(path)) {
-    inflight.set(path, api(path)
-      .then((d) => { setCached(path, d); return d })
-      .finally(() => inflight.delete(path)))
-  }
-  return inflight.get(path)
+export const clearCache = () => { generation++; cache.clear(); inflight.clear(); listeners.forEach((_, p) => notify(p)) }
+
+/**
+ * One shared GET per path. `fresh` means the caller just changed data: a request already in flight
+ * may have been answered before the change, so queue another one after it (several fresh calls
+ * while one is queued share that queued request).
+ */
+function fetchShared(path, fresh = false) {
+  const cur = inflight.get(path)
+  if (cur && (!fresh || cur.queued)) return cur
+  const gen = generation
+  const p = (cur ? cur.catch(() => {}) : Promise.resolve())
+    .then(() => { p.queued = false; return gen === generation ? api(path) : undefined })
+    .then((d) => { if (gen === generation) setCached(path, d); return d })
+    .finally(() => { if (inflight.get(path) === p) inflight.delete(path) })
+  p.queued = true
+  inflight.set(path, p)
+  return p
 }
 
 /** Warms the cache for a page the user is likely to open next (e.g. on hover). */
@@ -125,7 +138,7 @@ export function prefetch(path) {
 export function refresh(prefix) {
   for (const path of [...cache.keys()]) {
     if (!path.startsWith(prefix)) continue
-    if (listeners.get(path)?.size) fetchShared(path).catch(() => {})
+    if (listeners.get(path)?.size) fetchShared(path, true).catch(() => {})
     else cache.delete(path)
   }
 }
@@ -146,14 +159,16 @@ export function useApi(path) {
     return () => set.delete(rerender)
   }, [path])
 
-  const reload = useCallback(() => {
+  const load = useCallback((fresh) => {
     if (!path) return Promise.resolve()
-    return fetchShared(path)
+    return fetchShared(path, fresh)
       .then(() => setErr((e) => (e?.path === path ? null : e)))
       .catch((error) => setErr({ path, error }))
   }, [path])
 
-  useEffect(() => { reload() }, [reload])
+  // Mounting shares any request already running; an explicit reload (usually after a change) doesn't.
+  useEffect(() => { load(false) }, [load])
+  const reload = useCallback(() => load(true), [load])
 
   const setData = useCallback((v) => {
     if (!path) return

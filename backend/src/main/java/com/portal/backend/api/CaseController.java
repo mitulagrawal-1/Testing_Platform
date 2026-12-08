@@ -5,6 +5,8 @@ import com.portal.backend.auth.AuthInterceptor;
 import com.portal.backend.domain.*;
 import com.portal.backend.domain.Enums.CaseStatus;
 import com.portal.backend.domain.Enums.Priority;
+import com.portal.backend.domain.Enums.Result;
+import com.portal.backend.domain.Enums.RunStatus;
 import com.portal.backend.domain.Repos.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -30,9 +32,11 @@ public class CaseController {
     private final TestCaseVersionRepo versions;
     private final TagRepo tags;
     private final TestRunItemRepo runItems;
+    private final TestRunRepo runs;
 
     public CaseController(Access access, ProjectRepo projects, ModuleRepo modules, TestCaseRepo cases,
-                          TestCaseVersionRepo versions, TagRepo tags, TestRunItemRepo runItems) {
+                          TestCaseVersionRepo versions, TagRepo tags, TestRunItemRepo runItems, TestRunRepo runs) {
+        this.runs = runs;
         this.access = access;
         this.projects = projects;
         this.modules = modules;
@@ -115,7 +119,7 @@ public class CaseController {
                                  @Valid @RequestBody CaseBody body) {
         Project p = access.writableProject(me, pid);
         checkModule(pid, body.moduleId());
-        TestCase c = new TestCase(pid, body.moduleId(), p.nextCaseNumber(), me.getId());
+        TestCase c = new TestCase(pid, body.moduleId(), access.lockCounters(p).nextCaseNumber(), me.getId());
         applyContent(c, body);
         setTags(c, body.tags());
         c = cases.save(c);
@@ -129,6 +133,7 @@ public class CaseController {
                                  @Valid @RequestBody CaseBody body) {
         TestCase c = access.testCase(me, id);
         access.writableProject(me, c.getProjectId());
+        if (c.getStatus() == CaseStatus.ARCHIVED) throw Access.conflict("This case is archived. Restore it to edit it");
         checkModule(c.getProjectId(), body.moduleId());
         String before = fingerprint(c);
         applyContent(c, body);
@@ -146,6 +151,7 @@ public class CaseController {
         if (!access.isManager(me, c.getProjectId())) throw Access.forbidden("Only a Test Manager can archive or restore test cases");
         c.setStatus(CaseStatus.ARCHIVED);
         c.touch();
+        dropFromOpenRuns(List.of(c.getId()));
         return detail(c);
     }
 
@@ -178,9 +184,16 @@ public class CaseController {
         if (body.status() != null && !access.isManager(me, pid)) throw Access.forbidden("Only a Test Manager can archive or restore test cases");
         if (body.moduleId() != null) checkModule(pid, body.moduleId());
         Set<String> remove = normalizeTags(body.removeTags());
-        List<TestCase> list = cases.findAllById(body.caseIds());
+        Set<Long> wanted = body.caseIds().stream().filter(Objects::nonNull).collect(Collectors.toSet());
+        if (wanted.size() > 2000) throw Access.bad("Edit at most 2000 cases at a time");
+        List<TestCase> list = cases.findAllById(wanted);
+        if (list.size() != wanted.size()) throw Access.notFound("Test case");
         for (TestCase c : list) {
             if (!c.getProjectId().equals(pid)) throw Access.bad("All cases must be in this project");
+            boolean archived = c.getStatus() == CaseStatus.ARCHIVED && body.status() != CaseStatus.ACTIVE;
+            if (archived && (body.addTags() != null || !remove.isEmpty() || body.priority() != null || body.moduleId() != null)) {
+                throw Access.conflict(key(access.project(me, pid), c) + " is archived. Restore it before editing");
+            }
             String before = fingerprint(c);
             if (body.addTags() != null) addTags(c, body.addTags());
             if (!remove.isEmpty()) c.getTags().removeIf(t -> remove.contains(t.getName()));
@@ -190,10 +203,20 @@ public class CaseController {
             bumpIfChanged(c, before, me);
             c.touch();
         }
+        if (body.status() == CaseStatus.ARCHIVED) dropFromOpenRuns(list.stream().map(TestCase::getId).toList());
         return Map.of("updated", list.size());
     }
 
     // ---- helpers ----
+
+    /** Archived cases leave open runs if nobody has tested them there yet (results already recorded stay). */
+    private void dropFromOpenRuns(List<Long> caseIds) {
+        Set<Long> ids = new HashSet<>(caseIds);
+        for (TestRunItem i : runItems.findByTestCaseIdIn(ids)) {
+            if (i.getExecutedAt() != null || i.getResult() != Result.UNTESTED) continue;
+            if (runs.findById(i.getRunId()).map(r -> r.getStatus() != RunStatus.COMPLETED).orElse(false)) runItems.delete(i);
+        }
+    }
 
     private void applyContent(TestCase c, CaseBody body) {
         c.setTitle(body.title().trim());

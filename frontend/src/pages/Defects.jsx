@@ -11,9 +11,13 @@ import { StepsView } from './CasesTab.jsx'
 
 const ACTIVE = ['OPEN', 'IN_PROGRESS', 'REOPENED']
 
-/** What a person should act on next: developers fix open defects, reporters retest fixed ones. */
+/**
+ * What a person should act on next: developers fix open defects (their own, or unassigned ones any
+ * developer on the project can pick up), reporters retest fixed ones.
+ */
 export function needsMe(d, user) {
   if (d.assignee?.id === user.id && ACTIVE.includes(d.status)) return true
+  if (!d.assignee && user.role === 'DEVELOPER' && (d.status === 'OPEN' || d.status === 'REOPENED')) return true
   if (d.reportedBy?.id === user.id && d.status === 'FIXED') return true
   return false
 }
@@ -35,17 +39,13 @@ export default function DefectsPage() {
     reported: all.filter((d) => d.reportedBy?.id === user.id),
     closed: all.filter((d) => d.status === 'CLOSED'),
   }
-  const list = (lists[show] || all).filter((d) => show === 'closed' || d.status !== 'CLOSED' || show !== 'todo')
+  // Closed defects live only in their own tab.
+  const list = show === 'closed' ? lists.closed : lists[show].filter((d) => d.status !== 'CLOSED')
 
   return (
     <>
       <div className="page-head">
-        <div>
-          <h1>Defects</h1>
-          <p>{loading ? 'Loading…' : todo.length
-            ? `${todo.length} defect${todo.length === 1 ? ' needs' : 's need'} you${isDev ? '' : ': fixed and waiting for your retest'}.`
-            : isDev ? 'Nothing assigned to you right now.' : 'Defects you log from failed cases show up here.'}</p>
-        </div>
+        <div><h1>Defects</h1></div>
       </div>
       <section className="card">
         <div className="toolbar">
@@ -83,12 +83,10 @@ export function ProjectDefects({ project }) {
           { value: 'mine', label: `Needs me ${all.filter((d) => needsMe(d, user)).length}` },
           { value: 'closed', label: `Closed ${all.length - open.length}` },
         ]} />
-        <span className="grow" />
-        <span className="muted small hide-sm">Log a defect from a failed case inside a run</span>
       </div>
       <ErrorBox error={error} onRetry={reload} />
       {loading ? <Skeleton rows={5} /> : list.length ? <DefectTable list={list} /> : (
-        <Empty icon="✓" title={show === 'closed' ? 'No closed defects' : 'No open defects'}>
+        <Empty icon="✓" title={show === 'closed' ? 'No closed defects' : show === 'mine' ? 'Nothing needs you right now' : 'No open defects'}>
           When a case fails in a run, the tester can log a defect and assign it to a developer.
         </Empty>
       )}
@@ -177,14 +175,16 @@ export function DefectDetail() {
   const act = async (path, body, msg, method = 'POST') => {
     setBusy(true)
     try {
-      setData(await api(path, { method, body }))
+      const res = await api(path, { method, body })
+      setData(res)
       toast(msg)
       setDialog(null)
       refresh('/api/me/defects')
       refresh(`/api/projects/${d.projectId}/defects`)
       refresh('/api/projects')
       refresh('/api/me/dashboard')
-      if (data.retest) refresh(`/api/runs/${data.retest.runId}`)
+      // The first "Mark fixed" creates the retest run, so take it from the response, not the old data.
+      for (const runId of new Set([data.retest?.runId, res?.retest?.runId].filter(Boolean))) refresh(`/api/runs/${runId}`)
       return true
     } catch (e) { toast(e.message, 'error'); return false } finally { setBusy(false) }
   }
@@ -199,6 +199,12 @@ export function DefectDetail() {
               <span className="case-key">{d.key}</span>
               <DefectPill s={d.status} />
               <PriorityTag p={d.severity} />
+              {data.retest && (
+                <Link to={`/runs/${data.retest.runId}?item=${data.retest.itemId}`} className="row small" style={{ gap: 4 }}
+                      title={`Retest in ${data.retest.runName}${data.retest.assignee ? ` · ${data.retest.assignee.name}` : ''}`}>
+                  Retest <ResultPill r={data.retest.result} />
+                </Link>
+              )}
             </div>
             <h1 style={{ fontSize: 22 }}>{d.title}</h1>
             <div className="run-meta" style={{ marginTop: 6 }}>
@@ -207,8 +213,9 @@ export function DefectDetail() {
             </div>
           </div>
           <div className="page-actions">
+            {/* Fixing is the main step; "Start work" is optional bookkeeping. */}
             {can.canStart && <button className="btn btn-ghost" disabled={busy} onClick={() => act(`/api/defects/${id}/start`, undefined, 'Marked as in progress')}>Start work</button>}
-            {can.canFix && <button className="btn btn-ok" disabled={busy} onClick={() => setDialog('fix')}><Icon name="check" size={15} /> Mark fixed</button>}
+            {can.canFix && <button className="btn" disabled={busy} onClick={() => setDialog('fix')}><Icon name="check" size={15} /> Mark fixed</button>}
             {data.retest && d.status === 'FIXED' && !can.isDeveloper && !data.archived && (
               <Link className="btn" to={`/runs/${data.retest.runId}?item=${data.retest.itemId}`}><Icon name="play" size={14} /> Retest</Link>
             )}
@@ -217,7 +224,6 @@ export function DefectDetail() {
             {can.canEdit && <button className="btn btn-ghost" disabled={busy} onClick={() => setDialog('edit')}>Edit</button>}
           </div>
         </div>
-        <DefectSteps status={d.status} />
       </section>
 
       <div className="defect-grid">
@@ -228,7 +234,7 @@ export function DefectDetail() {
             {data.failure && (
               <div>
                 <div className="eyebrow" style={{ marginBottom: 6 }}>What failed in the run</div>
-                <div className="row" style={{ marginBottom: 4 }}><ResultPill r="FAILED" /><span className="muted small">{data.failure.executedBy?.name}, {fmtDateTime(data.failure.executedAt)}</span></div>
+                <div className="row" style={{ marginBottom: 4 }}><ResultPill r={data.failure.result || 'FAILED'} /><span className="muted small">{data.failure.executedBy?.name}, {fmtDateTime(data.failure.executedAt)}</span></div>
                 {data.failure.comment && <div className="note">{data.failure.comment}</div>}
                 {data.failure.bugLink && <a href={data.failure.bugLink} target="_blank" rel="noreferrer noopener" className="small">{data.failure.bugLink}</a>}
               </div>
@@ -295,25 +301,10 @@ export function DefectDetail() {
               ) : d.assignee ? <span className="row"><Avatar name={d.assignee.name} size={24} />{d.assignee.name}</span> : <span className="muted">Unassigned</span>}
               {can.canAssign && devs && !devs.length && <p className="muted small" style={{ marginTop: 6 }}>No developers on this project yet. A Super Admin can add them on the Members tab.</p>}
             </div>
-            <div>
-              <div className="eyebrow" style={{ marginBottom: 6 }}>Reported by</div>
-              <span className="row"><Avatar name={d.reportedBy?.name || '?'} size={24} />{d.reportedBy?.name}</span>
-            </div>
-            {data.retest && (
-              <div>
-                <div className="eyebrow" style={{ marginBottom: 6 }}>Retest</div>
-                <Link to={`/runs/${data.retest.runId}?item=${data.retest.itemId}`}>{data.retest.runName}</Link>
-                <div className="row" style={{ marginTop: 4 }}><ResultPill r={data.retest.result} />{data.retest.assignee && <span className="muted small">{data.retest.assignee.name}</span>}</div>
-              </div>
-            )}
             <div className="muted small">
               Updated {fmtDateTime(d.updatedAt)}
               {data.closedAt && <> · closed {fmtDateTime(data.closedAt)}</>}
             </div>
-          </section>
-          <section className="card card-pad small muted">
-            <b style={{ color: 'var(--ink)' }}>How this works</b>
-            <p style={{ marginTop: 6 }}>The developer marks the defect fixed with a note. The case then goes into a <b>Retest</b> run for the tester who reported it. Passing the retest closes the defect; failing it sends it back to the developer.</p>
           </section>
         </aside>
       </div>
@@ -332,22 +323,6 @@ export function DefectDetail() {
       )}
       {dialog === 'edit' && <EditDefect data={data} busy={busy} onClose={() => setDialog(null)} onSave={(body) => act(`/api/defects/${id}`, body, 'Defect updated', 'PUT')} />}
     </>
-  )
-}
-
-const FLOW = ['OPEN', 'IN_PROGRESS', 'FIXED', 'CLOSED']
-
-function DefectSteps({ status }) {
-  const at = status === 'REOPENED' ? 0 : FLOW.indexOf(status)
-  return (
-    <div className="flow">
-      {FLOW.map((s, i) => (
-        <div key={s} className={`flow-step ${i < at ? 'done' : ''} ${i === at ? 'on' : ''}`}>
-          <span className="flow-dot">{i < at ? '✓' : i + 1}</span>
-          <span>{s === 'OPEN' && status === 'REOPENED' ? 'Reopened' : DEFECT_STATUS_LABELS[s]}</span>
-        </div>
-      ))}
-    </div>
   )
 }
 
@@ -384,11 +359,11 @@ function EditDefect({ data, busy, onClose, onSave }) {
 export function LogDefect({ item, onClose, onDone }) {
   const toast = useToast()
   const { data: devs } = useApi(`/api/projects/${item.projectId}/developers`)
-  const steps = (item.case.steps || []).map((s, i) => `${i + 1}. ${s.action}${s.expected ? ` (expected: ${s.expected})` : ''}`).join('\n')
+  // The description starts empty: the defect page already shows the case steps and the run comment.
   const [f, setF] = useState({
     title: `${item.case.title}: fails`,
     severity: ['CRITICAL', 'HIGH'].includes(item.case.priority) ? item.case.priority : 'MEDIUM',
-    description: [item.comment && `Actual result: ${item.comment}`, steps && `Steps:\n${steps}`].filter(Boolean).join('\n\n'),
+    description: '',
     assigneeId: '',
   })
   const [busy, setBusy] = useState(false)
@@ -421,7 +396,7 @@ export function LogDefect({ item, onClose, onDone }) {
             </select>
           </Field>
         </div>
-        <Field label="Description" hint="prefilled from the case and your comment"><textarea rows={8} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+        <Field label="Description" hint="optional · the defect page already shows the case steps and your run comment"><textarea rows={5} placeholder="Anything the developer needs beyond the steps: what you saw, environment, data used…" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
         {err && <div className="error-box">{err}</div>}
       </div>
     </Modal>

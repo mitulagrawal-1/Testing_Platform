@@ -146,6 +146,7 @@ public class RunController {
     public void delete(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestRun r = access.run(me, id);
         if (!access.isManager(me, r.getProjectId())) throw Access.forbidden("Only a Test Manager can delete runs");
+        access.writableProject(me, r.getProjectId());
         if (defects.existsByRunIdOrRetestRunId(id, id)) throw Access.conflict("Defects were logged in this run, so it can't be deleted. Complete it instead");
         List<Long> itemIds = items.findByRunId(id).stream().map(TestRunItem::getId).toList();
         if (!itemIds.isEmpty()) history.deleteByItemIdIn(itemIds);
@@ -159,6 +160,8 @@ public class RunController {
     public Map<String, Object> addCases(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                         @Valid @RequestBody Ids body) {
         TestRun r = openRun(me, id);
+        requireCreatorOrManager(me, r);
+        if (r.getKind() == RunKind.RETEST) throw Access.bad("Retest runs only hold cases whose defects were fixed");
         Set<Long> already = items.findByRunId(id).stream().map(TestRunItem::getTestCaseId).collect(Collectors.toSet());
         for (TestCase c : activeCasesOf(r.getProjectId(), body.ids())) {
             if (!already.contains(c.getId())) items.save(new TestRunItem(id, c.getId(), c.getVersion()));
@@ -176,6 +179,9 @@ public class RunController {
         for (TestRunItem i : items.findByRunId(id)) {
             if (!ids.contains(i.getId())) continue;
             if (i.getExecutedAt() != null) throw Access.conflict("Cases that already have a result can't be removed");
+            if (defects.findByRetestItemId(i.getId()).stream().anyMatch(d -> d.getStatus() == DefectStatus.FIXED)) {
+                throw Access.conflict("A fixed defect is waiting for this retest. Close or reopen the defect instead");
+            }
             items.delete(i);
         }
         return detail(me, r);
@@ -186,6 +192,7 @@ public class RunController {
     public Map<String, Object> putTeam(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                        @Valid @RequestBody Ids body) {
         TestRun r = openRun(me, id);
+        requireCreatorOrManager(me, r);
         setTeam(r, body.ids());
         return detail(me, r);
     }
@@ -222,6 +229,7 @@ public class RunController {
     public Map<String, Object> reopen(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         TestRun r = access.run(me, id);
         if (!access.isManager(me, r.getProjectId())) throw Access.forbidden("Only a Test Manager can reopen a run");
+        access.writableProject(me, r.getProjectId());
         if (r.getStatus() == RunStatus.COMPLETED) {
             r.setStatus(RunStatus.IN_PROGRESS);
             r.setClosedAt(null);
@@ -251,7 +259,10 @@ public class RunController {
         i.record(body.result(), comment, Access.clean(body.bugLink()), me.getId());
         history.save(new TestRunItemHistory(i));
         if (r.getStatus() == RunStatus.NOT_STARTED) r.setStatus(RunStatus.IN_PROGRESS);
-        if (r.getKind() == RunKind.RETEST) defectFlow.onRetestResult(i, body.result(), comment, me);
+        if (r.getKind() == RunKind.RETEST) {
+            defectFlow.onRetestResult(i, body.result(), comment, me);
+            defectFlow.settleRetestRun(r);
+        }
         return itemDetail(me, i);
     }
 
@@ -260,14 +271,16 @@ public class RunController {
     @GetMapping("/me/dashboard")
     @Transactional(readOnly = true)
     public Map<String, Object> dashboard(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me) {
-        Set<Long> visible = access.visibleProjects(me).stream().map(Project::getId).collect(Collectors.toSet());
-        Set<Long> myRunIds = team.findByUserId(me.getId()).stream().map(TestRunMember::getRunId).collect(Collectors.toSet());
-        List<TestRunItem> mine = items.findByAssigneeId(me.getId());
+        // Archived projects are read-only, so their runs aren't work to do.
+        Set<Long> visible = access.visibleProjects(me).stream().filter(p -> !p.isArchived()).map(Project::getId).collect(Collectors.toSet());
+        Set<Long> openInMine = visible.isEmpty() ? Set.of() : runs.findByProjectIdIn(visible).stream()
+                .filter(r -> r.getStatus() != RunStatus.COMPLETED).map(TestRun::getId).collect(Collectors.toSet());
+        Set<Long> myRunIds = team.findByUserId(me.getId()).stream().map(TestRunMember::getRunId)
+                .filter(openInMine::contains).collect(Collectors.toSet());
+        List<TestRunItem> mine = openInMine.isEmpty() ? List.of() : items.findByAssigneeIdAndRunIdIn(me.getId(), openInMine);
         mine.forEach(i -> myRunIds.add(i.getRunId()));
 
-        List<TestRun> myRuns = runs.findByIdIn(myRunIds).stream()
-                .filter(r -> visible.contains(r.getProjectId()))
-                .filter(r -> r.getStatus() != RunStatus.COMPLETED)
+        List<TestRun> myRuns = myRunIds.isEmpty() ? List.of() : runs.findByIdIn(myRunIds).stream()
                 .sorted(Comparator.comparing(TestRun::getCreatedAt).reversed())
                 .toList();
         Set<Long> openRunIds = myRuns.stream().map(TestRun::getId).collect(Collectors.toSet());
@@ -333,9 +346,10 @@ public class RunController {
 
     private void setTeam(TestRun r, List<Long> userIds) {
         Set<Long> allowed = projectMembers.findByProjectId(r.getProjectId()).stream()
+                .filter(m -> m.getRole() != com.portal.backend.auth.Role.DEVELOPER)
                 .map(ProjectMember::getUserId).collect(Collectors.toSet());
         Set<Long> wanted = new LinkedHashSet<>(userIds);
-        for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only project members can be on a run's team");
+        for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only testers and managers on the project can be on a run's team");
         team.deleteByRunId(r.getId());
         team.flush();
         wanted.forEach(u -> team.save(new TestRunMember(r.getId(), u)));
@@ -349,7 +363,7 @@ public class RunController {
     }
 
     private List<TestCase> activeCasesOf(Long pid, Collection<Long> ids) {
-        List<TestCase> list = cases.findAllById(new LinkedHashSet<>(ids));
+        List<TestCase> list = cases.findAllById(ids.stream().filter(Objects::nonNull).collect(Collectors.toCollection(LinkedHashSet::new)));
         for (TestCase c : list) {
             if (!c.getProjectId().equals(pid)) throw Access.bad("A run can only contain cases from its own project");
             if (c.getStatus() != CaseStatus.ACTIVE) throw Access.bad("Archived cases can't be added to a run");
@@ -528,7 +542,8 @@ public class RunController {
         out.put("runKind", r.getKind());
         out.put("projectId", p.getId());
         out.put("defects", defectFlow.forItems(List.of(i.getId())));
-        out.put("canLogDefect", !p.isArchived() && !access.isDeveloper(me, p.getId()) && i.getResult() == Result.FAILED);
+        out.put("canLogDefect", !p.isArchived() && !access.isDeveloper(me, p.getId()) && i.getResult() == Result.FAILED
+                && r.getStatus() != RunStatus.COMPLETED && !defectFlow.hasActiveDefect(i.getId()));
         out.put("assignee", refs.get(i.getAssigneeId()));
         out.put("result", i.getResult());
         out.put("comment", i.getComment());

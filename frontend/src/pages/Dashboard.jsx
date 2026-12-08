@@ -10,11 +10,12 @@ import { needsMe } from './Defects.jsx'
 export default function Dashboard() {
   const { user, isManager } = useAuth()
   const navigate = useNavigate()
-  const { data, error, loading, reload } = useApi('/api/me/dashboard')
+  const isDev = user.role === 'DEVELOPER'
+  // Developers have no run queue, so skip the dashboard request for them.
+  const { data, error, loading, reload } = useApi(isDev ? null : '/api/me/dashboard')
   const { data: projects } = useApi('/api/projects')
   const { data: defects } = useApi('/api/me/defects')
   const myDefects = (defects || []).filter((d) => needsMe(d, user))
-  const isDev = user.role === 'DEVELOPER'
   const [showAll, setShowAll] = useState(false)
   useCrumbs([{ label: 'Dashboard' }])
 
@@ -24,6 +25,8 @@ export default function Dashboard() {
   const done = t ? t.total - t.untested - t.retest : 0
   const queue = data?.queue || []
   const next = queue[0]
+  // The server caps the queue at 100 items, so count from the totals.
+  const waiting = t ? t.untested + t.retest : queue.length
 
   // Group the queue by run, keeping the server's order (critical first).
   const groups = []
@@ -40,7 +43,7 @@ export default function Dashboard() {
           <h1>{greet}, {user.name.split(' ')[0]}</h1>
           <p>{isDev
             ? (defects ? (myDefects.length ? `${myDefects.length} defect${myDefects.length === 1 ? ' needs' : 's need'} your attention.` : 'No defects waiting for you.') : 'Loading your work…')
-            : loading ? 'Loading your work…' : queue.length ? `${queue.length} case${queue.length === 1 ? ' is' : 's are'} waiting for you.` : 'You are all caught up.'}</p>
+            : loading ? 'Loading your work…' : waiting ? `${waiting} case${waiting === 1 ? ' is' : 's are'} waiting for you.` : 'You are all caught up.'}</p>
         </div>
         {isManager && <button className="btn" onClick={() => navigate('/projects?new=1')}><Icon name="plus" size={15} /> New project</button>}
       </div>
@@ -91,13 +94,6 @@ export default function Dashboard() {
       )}
 
       {!isDev && <>
-      <div className="stats">
-        <Stat icon="folder" value={data?.projectCount} label="Projects" />
-        <Stat icon="play" tone="info" value={data?.myRuns?.length} label="My active runs" />
-        <Stat icon="clock" tone="warn" value={data ? queue.length : null} label="Waiting for me" />
-        <Stat icon="check" tone="ok" value={t ? `${pct(done, t.total)}%` : null} label={t ? `My cases done · ${done}/${t.total}` : 'My cases done'} />
-      </div>
-
       <div className="dash-grid">
         <section className="card">
           <div className="card-head"><h3>My queue</h3><span className="muted small">Critical first</span></div>
@@ -181,15 +177,6 @@ export default function Dashboard() {
         </section>
       )}
     </>
-  )
-}
-
-function Stat({ icon, tone = '', value, label }) {
-  return (
-    <div className="card stat">
-      <span className={`stat-icon ${tone}`}><Icon name={icon} /></span>
-      <div className="stat-text"><b>{value ?? '–'}</b><span>{label}</span></div>
-    </div>
   )
 }
 

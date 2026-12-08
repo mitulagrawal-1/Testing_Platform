@@ -55,9 +55,6 @@ export default function Users() {
           </div>
         )}
       </section>
-      <p className="muted small" style={{ marginTop: 12 }}>
-        Super Admins see every project and manage people. Test Managers create projects and run the ones they are added to. Testers work in their assigned projects and can't archive or delete. Developers read cases and runs and fix the defects testers log; add them to projects from a project's Members tab.
-      </p>
       {creating && <NewUser onClose={() => setCreating(false)} onDone={(u) => { setData((d) => [u, ...(d || [])]); setCreating(false) }} />}
       {resetting && <ResetPassword u={resetting} onClose={() => setResetting(null)} />}
     </>

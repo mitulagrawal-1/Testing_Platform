@@ -1,5 +1,17 @@
 import { useEffect, useState } from 'react'
 import { api, API_URL } from '../api.js'
+import { Ring } from '../ui/ui.jsx'
+
+const HERO_ROWS = [
+  ['ACC-14', 'Sign in with valid email and password', 'RK', 'Passed'],
+  ['CHK-31', 'Apply an expired coupon at checkout', 'AS', 'Failed', 'DEF-12'],
+  ['CHK-33', 'Pay with a saved card', 'AS', 'Blocked'],
+  ['CRT-07', 'Update quantity in the cart', 'MJ', 'Passed'],
+  ['CRT-09', 'Remove the last item from the cart', 'RK', 'Untested'],
+  ['SRC-02', 'Search shows results for a partial name', 'MJ', 'Untested'],
+  ['SRC-05', 'Filter results by price range', 'AS', 'Untested'],
+  ['ORD-11', 'Cancel an order before it ships', 'RK', 'Untested'],
+]
 
 export default function Login({ onLogin }) {
   const [email, setEmail] = useState('')
@@ -36,17 +48,47 @@ export default function Login({ onLogin }) {
   return (
     <div className="login-page">
       <section className="login-hero">
-        <div className="brand"><span className="brand-mark">✓</span> TestPortal</div>
-        <h1>Plan, run and track every test.</h1>
-        <ul className="hero-points">
-          <li><b>Organise</b> cases by project and module, and tag them across modules.</li>
-          <li><b>Build runs</b> by module, tag or hand-pick, and split them across your team.</li>
-          <li><b>Execute fast</b> with one-key results and see progress live.</li>
-        </ul>
+        <div className="login-copy">
+          <h1>Plan, run and track every test</h1>
+          <p>Organise cases by module and tag, build runs for your team and record each result with one key.</p>
+        </div>
+        <div className="hero-app" aria-hidden="true">
+          <div className="hero-app-head">
+            <Ring value={148 / 186} size={64} stroke={6} color="var(--ok)" label="80%" sub="done" />
+            <div className="hero-app-title">
+              <b>Release 4.2 · Regression</b>
+              <div className="hero-app-meta"><span className="pill run-in_progress">In progress</span>SHOP · 148 of 186 done</div>
+            </div>
+          </div>
+          <div style={{ paddingRight: 32, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div className="pbar">
+              <div className="pbar-seg res-bg-passed" style={{ width: '68%' }} />
+              <div className="pbar-seg res-bg-failed" style={{ width: '7%' }} />
+              <div className="pbar-seg res-bg-blocked" style={{ width: '5%' }} />
+            </div>
+            <div className="legend">
+              <span><i className="dot res-bg-passed" />127 passed</span>
+              <span><i className="dot res-bg-failed" />13 failed</span>
+              <span><i className="dot res-bg-blocked" />8 blocked</span>
+              <span><i className="dot res-bg-untested" />38 untested</span>
+            </div>
+          </div>
+          <div className="hero-app-table">
+            {HERO_ROWS.map(([key, title, who, res, defect]) => (
+              <div className="hero-app-row" key={key}>
+                <span className="case-key">{key}</span>
+                <span>{title}{defect && <span className="defect-chip">{defect}</span>}</span>
+                <span className="avatar">{who}</span>
+                <span className={`pill res-${res.toLowerCase()}`}>{res}</span>
+              </div>
+            ))}
+          </div>
+        </div>
       </section>
       <section className="login-side">
+        <div className="brand"><span className="brand-mark">✓</span> TestPortal</div>
         <form className="login-card" onSubmit={submit}>
-          <h2>Welcome back</h2>
+          <h2>Your test workspace</h2>
           <p className="muted">Sign in with the account your admin or Test Manager created for you.</p>
           <label className="field">
             <span className="field-label">Email</span>
@@ -61,13 +103,13 @@ export default function Login({ onLogin }) {
           </label>
           {error && <div className="error-box">{error}</div>}
           <button className="btn btn-lg" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          <div className={`server server-${server}`}>
-            <i />
-            {server === 'checking' && 'Connecting to the server…'}
-            {server === 'up' && 'Server is online'}
-            {server === 'down' && 'Server is starting up (up to a minute). Retrying…'}
-          </div>
         </form>
+        <div className={`server server-${server}`}>
+          <i />
+          {server === 'checking' && 'Connecting to the server…'}
+          {server === 'up' && 'Server is online'}
+          {server === 'down' && 'Server is starting up (up to a minute). Retrying…'}
+        </div>
       </section>
     </div>
   )

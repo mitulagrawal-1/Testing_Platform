@@ -19,8 +19,6 @@ export default function Dashboard() {
   const [showAll, setShowAll] = useState(false)
   useCrumbs([{ label: 'Dashboard' }])
 
-  const hour = new Date().getHours()
-  const greet = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'
   const t = data?.myTotals
   const done = t ? t.total - t.untested - t.retest : 0
   const queue = data?.queue || []
@@ -40,7 +38,7 @@ export default function Dashboard() {
     <>
       <div className="page-head">
         <div>
-          <h1>{greet}, {user.name.split(' ')[0]}</h1>
+          <h1>Your work</h1>
           <p>{isDev
             ? (defects ? (myDefects.length ? `${myDefects.length} defect${myDefects.length === 1 ? ' needs' : 's need'} your attention.` : 'No defects waiting for you.') : 'Loading your work…')
             : loading ? 'Loading your work…' : waiting ? `${waiting} case${waiting === 1 ? ' is' : 's are'} waiting for you.` : 'You are all caught up.'}</p>
@@ -52,10 +50,10 @@ export default function Dashboard() {
 
       {next && (
         <section className="card continue">
-          <Ring value={t?.total ? done / t.total : 0} size={74} stroke={8} color="#fff" label={`${pct(done, t?.total)}%`} sub="done" />
+          <Ring value={t?.total ? done / t.total : 0} size={64} stroke={6} color="var(--brand)" label={`${pct(done, t?.total)}%`} sub="done" />
           <div className="grow" style={{ minWidth: 220 }}>
             <h2>Continue testing</h2>
-            <p>Next up: <b style={{ color: '#fff' }}>{next.caseKey} · {next.title}</b> in {next.runName}</p>
+            <p>Next up: <b>{next.caseKey} · {next.title}</b> in {next.runName}</p>
           </div>
           <Link to={`/runs/${next.runId}?item=${next.itemId}`} className="btn btn-lg" onMouseEnter={() => { prefetch(`/api/runs/${next.runId}`); prefetch(`/api/run-items/${next.itemId}`) }}>
             Start <Icon name="arrow" size={16} />

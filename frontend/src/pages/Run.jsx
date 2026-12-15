@@ -220,7 +220,7 @@ export default function Run() {
               )}
               <select value={moduleF} onChange={(e) => setModuleF(e.target.value)}>
                 <option value="">All modules</option>
-                {data.byModule.map((m) => <option key={m.id} value={m.id}>{m.label}</option>)}
+                {data.byModule.map((m) => <option key={m.id} value={String(m.id)}>{m.label}</option>)}
               </select>
             </div>
             {items.length ? (
@@ -330,6 +330,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   const [result, setResult] = useState(null)
   const [comment, setComment] = useState('')
   const [bugLink, setBugLink] = useState('')
+  const [shots, setShots] = useState([]) // [{ name, dataUrl }] screenshots for this result
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const [logging, setLogging] = useState(false)
@@ -339,7 +340,27 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     setResult(item.result === 'UNTESTED' ? null : item.result)
     setComment('')
     setBugLink(item.bugLink || '')
+    setShots([])
   }, [item])
+
+  const addShots = async (files) => {
+    const imgs = [...files].filter((f) => f.type.startsWith('image/'))
+    if (!imgs.length) return false
+    const big = imgs.find((f) => f.size > 5 * 1024 * 1024)
+    if (big) { setErr(`${big.name || 'Screenshot'} is over 5 MB`); return true }
+    const read = await Promise.all(imgs.map((f, k) => new Promise((ok) => {
+      const r = new FileReader()
+      r.onload = () => ok({ name: f.name && f.name !== 'image.png' ? f.name : `screenshot-${Date.now()}-${k}.png`, dataUrl: r.result })
+      r.readAsDataURL(f)
+    })))
+    setShots((s) => [...s, ...read].slice(0, 10))
+    return true
+  }
+  // Ctrl+V anywhere in the result box: pasted images become screenshots, pasted text stays text.
+  const onPaste = (e) => {
+    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+    if (files.length) { e.preventDefault(); addShots(files) }
+  }
 
   const idx = order.findIndex((i) => i.id === itemId)
   const prev = idx > 0 ? order[idx - 1] : null
@@ -372,7 +393,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
     if (moving) onNavigate(nextOpen.id)
     else setBusy(true)
-    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink } })
+    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, attachments: shots } })
       .then((saved) => {
         toast(`${key}: ${RESULT_LABELS[result]}`)
         // Nothing left to open in this list: close the drawer (and offer to close the run).
@@ -380,7 +401,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
       })
       .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
       .finally(() => { setBusy(false); onSaved() })
-  }, [result, needsComment, comment, bugLink, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
+  }, [result, needsComment, comment, bugLink, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
 
   // Saves a Failed result here (without moving on) and opens the defect form.
   const saveAndLog = async () => {
@@ -389,7 +410,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     setBusy(true)
     onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
     try {
-      setData(await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink } }))
+      setData(await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, attachments: shots } }))
       setLogging(true)
     } catch (e) { toast(e.message, 'error') } finally { setBusy(false); onSaved() }
   }
@@ -469,7 +490,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
         <div><div className="eyebrow" style={{ marginBottom: 6 }}>Steps</div><StepsView steps={c.steps} /></div>
 
         {canWork ? (
-          <div className="exec-box">
+          <div className="exec-box" onPaste={onPaste}>
             <div className="row between row-wrap"><b>Result</b><span className="kbd-hint"><kbd>P</kbd><kbd>F</kbd><kbd>B</kbd><kbd>S</kbd><kbd>R</kbd> pick · <kbd>Enter</kbd> save · <kbd>J</kbd><kbd>K</kbd> move</span></div>
             <div className="result-btns">
               {RESULTS.map((r) => (
@@ -481,6 +502,23 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
             <Field label={result === 'FAILED' ? 'What failed?' : result === 'BLOCKED' ? 'Why is it blocked?' : 'Comment'} hint={needsComment ? 'required' : 'optional'}>
               <textarea ref={commentRef} rows={3} value={comment} onChange={(e) => setComment(e.target.value)}
                         placeholder={result === 'BLOCKED' ? 'e.g. test environment is down' : result === 'FAILED' ? 'e.g. step 3 shows a 500 error' : ''} />
+            </Field>
+            <Field label="Screenshots" hint="optional · paste with Ctrl+V or attach">
+              <div className="shots">
+                {shots.map((s, k) => (
+                  <div key={k} className="shot">
+                    <img src={s.dataUrl} alt={s.name} />
+                    <button type="button" className="icon-btn" aria-label={`Remove ${s.name}`} onClick={() => setShots(shots.filter((_, j) => j !== k))}>✕</button>
+                  </div>
+                ))}
+                {shots.length < 10 && (
+                  <label className="shot shot-add" title="Attach images">
+                    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+                           onChange={(e) => { addShots(e.target.files); e.target.value = '' }} />
+                    <Icon name="plus" size={16} />
+                  </label>
+                )}
+              </div>
             </Field>
             {(result === 'FAILED' || bugLink) && (
               <Field label="Bug link" hint="optional, e.g. a Jira ticket"><input value={bugLink} placeholder="https://…" onChange={(e) => setBugLink(e.target.value)} /></Field>
@@ -500,6 +538,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
                     <div className="row"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span></div>
                     {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
                     {h.bugLink && <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a>}
+                    {h.attachments?.length > 0 && <div className="shots" style={{ marginTop: 6 }}>{h.attachments.map((a) => <Shot key={a.id} a={a} />)}</div>}
                   </div>
                 </div>
               ))}
@@ -518,6 +557,20 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
         }} />
       )}
     </Drawer>
+  )
+}
+
+/** A saved screenshot: a thumbnail that opens full size. */
+function Shot({ a }) {
+  const { data } = useApi(`/api/attachments/${a.id}`)
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="shot" title={a.name} onClick={() => data && setOpen(true)}>
+        {data ? <img src={data.dataUrl} alt={a.name} /> : <Spinner />}
+      </button>
+      {open && <Modal wide title={a.name} onClose={() => setOpen(false)}><img src={data.dataUrl} alt={a.name} style={{ maxWidth: '100%' }} /></Modal>}
+    </>
   )
 }
 

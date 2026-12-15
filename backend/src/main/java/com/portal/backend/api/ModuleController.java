@@ -80,7 +80,7 @@ public class ModuleController {
 
     private List<Dto.ModuleView> views(Long pid) {
         Map<Long, Long> counts = cases.findByProjectIdOrderByNumberAsc(pid).stream()
-                .filter(c -> c.getStatus() == CaseStatus.ACTIVE)
+                .filter(c -> c.getStatus() == CaseStatus.ACTIVE && c.getModuleId() != null)
                 .collect(Collectors.groupingBy(TestCase::getModuleId, Collectors.counting()));
         return modules.findByProjectIdOrderByNameAsc(pid).stream()
                 .map(m -> new Dto.ModuleView(m.getId(), m.getParentId(), m.getName(), m.getDescription(),

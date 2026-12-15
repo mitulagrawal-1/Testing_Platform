@@ -72,10 +72,15 @@ public class TestRunItem {
     }
 
     public void record(Enums.Result result, String comment, String bugLink, Long by) {
+        record(result, comment, bugLink, by, Instant.now());
+    }
+
+    /** Also used when importing past results, which keep their original time. */
+    public void record(Enums.Result result, String comment, String bugLink, Long by, Instant at) {
         this.result = result;
         this.comment = comment;
         this.bugLink = bugLink;
         this.executedBy = by;
-        this.executedAt = Instant.now();
+        this.executedAt = at;
     }
 }

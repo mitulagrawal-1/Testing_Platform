@@ -50,6 +50,12 @@ public final class Repos {
 
     public interface TestCaseVersionRepo extends JpaRepository<TestCaseVersion, Long> {
         Optional<TestCaseVersion> findByTestCaseIdAndVersion(Long testCaseId, int version);
+        List<TestCaseVersion> findByTestCaseIdOrderByVersionDesc(Long testCaseId);
+        void deleteByTestCaseId(Long testCaseId);
+    }
+
+    public interface CaseChangeRepo extends JpaRepository<CaseChange, Long> {
+        List<CaseChange> findByTestCaseIdOrderByCreatedAtDesc(Long testCaseId);
         void deleteByTestCaseId(Long testCaseId);
     }
 
@@ -106,8 +112,16 @@ public final class Repos {
         List<Notification> findByUserIdAndReadFalse(Long userId);
     }
 
+    public interface AttachmentRepo extends JpaRepository<Attachment, Long> {
+        /** [id, name, historyId] rows: the list view, without loading image bytes. */
+        @Query("select a.id, a.name, a.historyId from Attachment a where a.historyId in :ids order by a.id")
+        List<Object[]> listByHistoryIds(@Param("ids") Collection<Long> historyIds);
+        void deleteByItemIdIn(Collection<Long> itemIds);
+    }
+
     public interface TestRunItemHistoryRepo extends JpaRepository<TestRunItemHistory, Long> {
         List<TestRunItemHistory> findByItemIdOrderByExecutedAtDesc(Long itemId);
+        List<TestRunItemHistory> findByItemIdInOrderByExecutedAtDesc(Collection<Long> itemIds);
         void deleteByItemIdIn(Collection<Long> itemIds);
     }
 }

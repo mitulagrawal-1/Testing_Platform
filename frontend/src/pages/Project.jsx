@@ -6,6 +6,7 @@ import {
   Avatar, AvatarStack, Empty, ErrorBox, Field, Icon, Menu, Modal, ProgressBar, RunKind, RunStatus, Segmented, Skeleton,
   useConfirm, useToast,
 } from '../ui/ui.jsx'
+import { ImportRuns } from './ImportCsv.jsx'
 import CasesTab from './CasesTab.jsx'
 import { ProjectDefects } from './Defects.jsx'
 
@@ -68,6 +69,7 @@ function RunsTab({ project }) {
   const { data, error, loading, reload } = useApi(`/api/projects/${project.id}/runs`)
   const [show, setShow] = useState('open')
   const [kind, setKind] = useState('')
+  const [importing, setImporting] = useState(false)
   const byKind = (data || []).filter((r) => !kind || r.kind === kind)
   const list = byKind.filter((r) => (show === 'open' ? r.status !== 'COMPLETED' : show === 'done' ? r.status === 'COMPLETED' : true))
   const openCount = byKind.filter((r) => r.status !== 'COMPLETED').length
@@ -87,8 +89,10 @@ function RunsTab({ project }) {
           { value: 'RETEST', label: `Retest ${retests}` },
         ]} />
         <span className="grow" />
+        {!project.archived && <button className="btn btn-sm btn-ghost" onClick={() => setImporting(true)}>Import past runs</button>}
         {!project.archived && <Link to={`/projects/${project.id}/runs/new`} className="btn btn-sm"><Icon name="plus" size={14} /> New run</Link>}
       </div>
+      {importing && <ImportRuns project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); setShow('done'); reload() }} />}
       <ErrorBox error={error} onRetry={reload} />
       {loading ? <Skeleton rows={5} /> : list.length ? (
         list.map((r) => (

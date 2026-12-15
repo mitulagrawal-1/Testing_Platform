@@ -7,7 +7,7 @@ import { Avatar, Empty, ErrorBox, Field, PriorityTag, Segmented, Skeleton, Spinn
 const StepTitle = ({ n, done, children }) => (
   <h3 className="step-title"><span className={`num ${done ? 'done' : ''}`}>{done ? '✓' : n}</span>{children}</h3>
 )
-import { buildTree, modulePath } from './CasesTab.jsx'
+import { buildTree, modulePath, NO_MODULE } from './CasesTab.jsx'
 
 /** Workflow 3: pick cases by module, tag and by hand, filter, preview, then create the run. */
 export default function RunBuilder() {
@@ -33,6 +33,7 @@ export default function RunBuilder() {
 
   useCrumbs([{ label: 'Projects', to: '/projects' }, { label: project?.name || '…', to: `/projects/${pid}/runs` }, { label: 'New run' }])
   const { roots, byId } = useMemo(() => buildTree(mods || []), [mods])
+  const looseCount = (allCases || []).filter((c) => c.moduleId == null).length
   const hasPick = sel.moduleIds.length || sel.tags.length || sel.caseIds.length
 
   // Live preview: re-ask the server shortly after the selection changes.
@@ -111,7 +112,7 @@ export default function RunBuilder() {
             <StepTitle n={2} done={finalCases.length > 0}>Pick cases</StepTitle>
             <div className="pick-group">
               <h4>By module</h4>
-              {roots.length ? (
+              {roots.length || looseCount ? (
                 <div className="check-tree">
                   {[...byId.values()].sort((a, b) => modulePath(byId, a.id).localeCompare(modulePath(byId, b.id))).map((m) => (
                     <label key={m.id} className="check-row" style={{ paddingLeft: 6 + (m.depth - 1) * 16 }}>
@@ -119,6 +120,12 @@ export default function RunBuilder() {
                       {m.name}<span className="tc">{m.total}</span>
                     </label>
                   ))}
+                  {looseCount > 0 && (
+                    <label className="check-row">
+                      <input type="checkbox" checked={sel.moduleIds.includes(null)} onChange={() => toggleIn('moduleIds', null)} />
+                      {NO_MODULE}<span className="tc">{looseCount}</span>
+                    </label>
+                  )}
                 </div>
               ) : <p className="muted small">No modules yet.</p>}
             </div>
@@ -191,7 +198,7 @@ export default function RunBuilder() {
             </div>
             {perModule.length > 0 && (
               <div className="chips">
-                {perModule.map(([mid, list]) => <span key={mid} className="chip">{byId.get(mid)?.name} · {list.filter((c) => !unticked.has(c.id)).length}</span>)}
+                {perModule.map(([mid, list]) => <span key={mid} className="chip">{byId.get(mid)?.name || NO_MODULE} · {list.filter((c) => !unticked.has(c.id)).length}</span>)}
               </div>
             )}
             {error && <div className="error-box">{error}</div>}
@@ -206,7 +213,7 @@ export default function RunBuilder() {
               <Empty icon="∅" title="No cases match">Try another tag rule or loosen the filters.</Empty>
             ) : perModule.map(([mid, list]) => (
               <div key={mid}>
-                <div className="mod-group"><span>{modulePath(byId, mid)}</span><span>{list.length}</span></div>
+                <div className="mod-group"><span>{modulePath(byId, mid) || NO_MODULE}</span><span>{list.length}</span></div>
                 {list.map((c) => (
                   <label key={c.id} className={`pv-row ${unticked.has(c.id) ? 'off' : ''}`}>
                     <input type="checkbox" checked={!unticked.has(c.id)}

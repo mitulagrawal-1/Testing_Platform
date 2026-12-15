@@ -66,7 +66,8 @@ then managers create every account. Passwords are bcrypt hashes; anyone can chan
 | --- | --- |
 | Projects & members | Projects → New project; project → Members |
 | Modules (up to 3 levels) | Project → Test cases → module tree on the left |
-| Test cases, tags, versions | Project → Test cases → New case; editing content saves a new version |
+| Test cases, tags, versions | Project → Test cases → New case; module and type are optional. Open a case for its test results (every run) and edit history |
+| Import cases from CSV | Project → Test cases → Import CSV (has a template); only Title is required |
 | Bulk tag / priority / move / archive | Tick cases in the list → bar at the bottom |
 | Build a run | Project → New test run: modules + tags (Any/All) + single cases, filters, live preview |
 | Assign & split | Run → Assign: all to one, evenly, by module, by tag, or manually |

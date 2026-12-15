@@ -36,11 +36,16 @@ public class RunController {
     private final TestRunItemHistoryRepo history;
     private final DefectRepo defects;
     private final DefectController defectFlow;
+    private final AttachmentRepo attachments;
+    private final com.portal.backend.auth.AppUserRepository users;
 
     public RunController(Access access, ProjectRepo projects, ProjectMemberRepo projectMembers, ModuleRepo modules,
                          TestCaseRepo cases, TestCaseVersionRepo versions, TestRunRepo runs, TestRunMemberRepo team,
                          TestRunItemRepo items, TestRunItemHistoryRepo history, DefectRepo defects,
-                         DefectController defectFlow) {
+                         DefectController defectFlow, AttachmentRepo attachments,
+                         com.portal.backend.auth.AppUserRepository users) {
+        this.attachments = attachments;
+        this.users = users;
         this.defects = defects;
         this.defectFlow = defectFlow;
         this.access = access;
@@ -60,6 +65,7 @@ public class RunController {
     public enum TagMatch { ANY, ALL }
 
     /** How to pick cases: the union of modules, tags and single cases, then the filters. */
+    /** A null inside moduleIds picks the cases that have no module. */
     public record Selection(List<Long> moduleIds, List<String> tags, TagMatch tagMatch, List<Long> caseIds,
                             List<Priority> priorities, List<String> excludeTags) {}
 
@@ -76,7 +82,22 @@ public class RunController {
 
     public record Assignments(@NotNull List<Assignment> assignments) {}
 
-    public record ResultBody(@NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink) {}
+    /** A pasted or uploaded screenshot, sent as a data URL ("data:image/png;base64,..."). */
+    public record Upload(@Size(max = 255) String name, @NotBlank String dataUrl) {}
+
+    public record ResultBody(@NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink,
+                             @Size(max = 10, message = "can hold at most 10 screenshots") List<@Valid Upload> attachments) {}
+
+    /** One CSV row of a past run: which run, which case (by key, e.g. SHOP-12) and its result. */
+    public record PastRow(@NotBlank @Size(max = 200) String run, @Size(max = 100) String build, @NotBlank String caseKey,
+                          @NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink,
+                          String executedBy, Instant executedAt) {}
+
+    public record PastRuns(@NotNull @Size(min = 1, max = 5000) List<@Valid PastRow> rows) {}
+
+    private static final Set<String> IMAGE_TYPES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
+    private static final String NO_MODULE = "No module";
+    private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
     // ---- runs in a project ----
 
@@ -149,7 +170,10 @@ public class RunController {
         access.writableProject(me, r.getProjectId());
         if (defects.existsByRunIdOrRetestRunId(id, id)) throw Access.conflict("Defects were logged in this run, so it can't be deleted. Complete it instead");
         List<Long> itemIds = items.findByRunId(id).stream().map(TestRunItem::getId).toList();
-        if (!itemIds.isEmpty()) history.deleteByItemIdIn(itemIds);
+        if (!itemIds.isEmpty()) {
+            attachments.deleteByItemIdIn(itemIds);
+            history.deleteByItemIdIn(itemIds);
+        }
         items.deleteByRunId(id);
         team.deleteByRunId(id);
         runs.delete(r);
@@ -256,14 +280,107 @@ public class RunController {
         String comment = Access.clean(body.comment());
         if (body.result() == Result.FAILED && comment == null) throw Access.bad("Add a comment saying what failed");
         if (body.result() == Result.BLOCKED && comment == null) throw Access.bad("Add the reason it is blocked");
+        List<Upload> ups = body.attachments() == null ? List.of() : body.attachments();
+        List<byte[]> decoded = ups.stream().map(RunController::decodeImage).toList(); // validate before saving anything
         i.record(body.result(), comment, Access.clean(body.bugLink()), me.getId());
-        history.save(new TestRunItemHistory(i));
+        TestRunItemHistory h = history.save(new TestRunItemHistory(i));
+        for (int k = 0; k < ups.size(); k++) {
+            String type = ups.get(k).dataUrl().substring(5, ups.get(k).dataUrl().indexOf(';'));
+            String name = Objects.requireNonNullElse(Access.clean(ups.get(k).name()), "screenshot-" + (k + 1));
+            attachments.save(new Attachment(i.getId(), h.getId(), name, type, decoded.get(k), me.getId()));
+        }
         if (r.getStatus() == RunStatus.NOT_STARTED) r.setStatus(RunStatus.IN_PROGRESS);
         if (r.getKind() == RunKind.RETEST) {
             defectFlow.onRetestResult(i, body.result(), comment, me);
             defectFlow.settleRetestRun(r);
         }
         return itemDetail(me, i);
+    }
+
+    /** One screenshot as a data URL, so the page can show it with a normal authenticated API call. */
+    @GetMapping("/attachments/{id}")
+    @Transactional(readOnly = true)
+    public Map<String, Object> attachment(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        Attachment a = attachments.findById(id).orElseThrow(() -> Access.notFound("Attachment"));
+        TestRunItem i = items.findById(a.getItemId()).orElseThrow(() -> Access.notFound("Attachment"));
+        access.run(me, i.getRunId());
+        return Map.of("id", a.getId(), "name", a.getName(),
+                "dataUrl", "data:" + a.getContentType() + ";base64," + Base64.getEncoder().encodeToString(a.getData()));
+    }
+
+    static byte[] decodeImage(Upload u) {
+        String url = u.dataUrl();
+        int semi = url.indexOf(';'), comma = url.indexOf(',');
+        if (!url.startsWith("data:") || semi < 0 || comma < semi || !url.startsWith(";base64", semi)
+                || !IMAGE_TYPES.contains(url.substring(5, semi))) {
+            throw Access.bad("Screenshots must be PNG, JPEG, GIF or WebP images");
+        }
+        byte[] bytes;
+        try {
+            bytes = Base64.getDecoder().decode(url.substring(comma + 1));
+        } catch (IllegalArgumentException e) {
+            throw Access.bad("A screenshot could not be read");
+        }
+        if (bytes.length > MAX_IMAGE_BYTES) throw Access.bad("Each screenshot can be at most 5 MB");
+        return bytes;
+    }
+
+    // ---- importing past runs ----
+
+    /**
+     * Creates one completed run per distinct run name, with each row's recorded result.
+     * All-or-nothing: any bad row rejects the whole file.
+     */
+    @PostMapping("/projects/{pid}/runs/import")
+    public Map<String, Object> importRuns(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
+                                          @Valid @RequestBody PastRuns body) {
+        Project p = access.writableProject(me, pid);
+        Map<String, TestCase> byKey = cases.findByProjectIdOrderByNumberAsc(pid).stream()
+                .collect(Collectors.toMap(c -> CaseController.key(p, c).toUpperCase(), Function.identity()));
+        Set<Long> memberIds = projectMembers.findByProjectId(pid).stream().map(ProjectMember::getUserId).collect(Collectors.toSet());
+        Map<String, Long> userByEmail = new HashMap<>();
+        Map<String, List<PastRow>> byRun = new LinkedHashMap<>();
+
+        for (int n = 0; n < body.rows().size(); n++) {
+            PastRow row = body.rows().get(n);
+            String where = "Row " + (n + 2) + ": "; // +2: rows count from 1 and the CSV header is row 1
+            if (!byKey.containsKey(row.caseKey().trim().toUpperCase())) throw Access.bad(where + "no case " + row.caseKey() + " in this project");
+            if (row.result() == Result.UNTESTED) throw Access.bad(where + "result can't be Untested");
+            String email = Access.clean(row.executedBy());
+            if (email != null && !userByEmail.containsKey(email.toLowerCase())) {
+                AppUser u = users.findByEmailIgnoreCase(email).filter(x -> memberIds.contains(x.getId()))
+                        .orElseThrow(() -> Access.bad(where + email + " is not a member of this project"));
+                userByEmail.put(email.toLowerCase(), u.getId());
+            }
+            byRun.computeIfAbsent(row.run().trim(), k -> new ArrayList<>()).add(row);
+        }
+
+        Instant now = Instant.now();
+        for (var e : byRun.entrySet()) {
+            List<PastRow> rows = e.getValue();
+            TestRun r = new TestRun(pid, e.getKey(), me.getId());
+            r.setBuild(rows.stream().map(x -> Access.clean(x.build())).filter(Objects::nonNull).findFirst().orElse(null));
+            r.setCreatedAt(rows.stream().map(PastRow::executedAt).filter(Objects::nonNull).min(Comparator.naturalOrder()).orElse(now));
+            r.setClosedAt(rows.stream().map(PastRow::executedAt).filter(Objects::nonNull).max(Comparator.naturalOrder()).orElse(now));
+            r.setStatus(RunStatus.COMPLETED);
+            r = runs.save(r);
+            Set<Long> seen = new HashSet<>(), people = new LinkedHashSet<>();
+            for (PastRow row : rows) {
+                TestCase c = byKey.get(row.caseKey().trim().toUpperCase());
+                if (!seen.add(c.getId())) throw Access.bad("Run \"" + e.getKey() + "\" lists " + row.caseKey() + " twice");
+                String email = Access.clean(row.executedBy());
+                Long by = email == null ? me.getId() : userByEmail.get(email.toLowerCase());
+                people.add(by);
+                TestRunItem i = new TestRunItem(r.getId(), c.getId(), c.getVersion());
+                i.setAssigneeId(by);
+                i.record(row.result(), Access.clean(row.comment()), Access.clean(row.bugLink()), by,
+                        row.executedAt() == null ? now : row.executedAt());
+                i = items.save(i);
+                history.save(new TestRunItemHistory(i));
+            }
+            for (Long u : people) team.save(new TestRunMember(r.getId(), u));
+        }
+        return Map.of("runs", byRun.size(), "results", body.rows().size());
     }
 
     // ---- dashboard ----
@@ -375,7 +492,7 @@ public class RunController {
         List<TestCase> active = cases.findByProjectIdOrderByNumberAsc(pid).stream()
                 .filter(c -> c.getStatus() == CaseStatus.ACTIVE).toList();
 
-        Set<Long> moduleIds = sel.moduleIds() == null || sel.moduleIds().isEmpty() ? Set.of()
+        Set<Long> moduleIds = sel.moduleIds() == null || sel.moduleIds().isEmpty() ? Collections.emptySet() // unlike Set.of(), allows contains(null)
                 : ModuleController.subtree(sel.moduleIds(), mods);
         Set<String> want = CaseController.normalizeTags(sel.tags());
         boolean all = sel.tagMatch() == TagMatch.ALL;
@@ -446,6 +563,7 @@ public class RunController {
                 .collect(Collectors.toMap(TestCase::getId, Function.identity()));
         List<TestModule> mods = modules.findByProjectIdOrderByNameAsc(p.getId());
         Map<Long, String> modNames = mods.stream().collect(Collectors.toMap(TestModule::getId, TestModule::getName));
+        modNames.put(null, NO_MODULE);
         Map<Long, String> modPaths = paths(mods);
 
         Set<Long> userIds = new HashSet<>(teamIds(r.getId()));
@@ -470,10 +588,10 @@ public class RunController {
                 .toList();
 
         // Report breakdowns
-        Map<Long, List<TestRunItem>> byModule = its.stream().filter(i -> caseById.containsKey(i.getTestCaseId()))
-                .collect(Collectors.groupingBy(i -> caseById.get(i.getTestCaseId()).getModuleId()));
+        Map<Optional<Long>, List<TestRunItem>> byModule = its.stream().filter(i -> caseById.containsKey(i.getTestCaseId()))
+                .collect(Collectors.groupingBy(i -> Optional.ofNullable(caseById.get(i.getTestCaseId()).getModuleId())));
         List<Dto.Breakdown> moduleBreakdown = byModule.entrySet().stream()
-                .map(e -> new Dto.Breakdown(modNames.getOrDefault(e.getKey(), "?"), e.getKey(), Dto.Counts.of(e.getValue())))
+                .map(e -> new Dto.Breakdown(modNames.getOrDefault(e.getKey().orElse(null), "?"), e.getKey().orElse(null), Dto.Counts.of(e.getValue())))
                 .sorted(Comparator.comparing(Dto.Breakdown::label, String.CASE_INSENSITIVE_ORDER))
                 .toList();
         Map<Optional<Long>, List<TestRunItem>> byPerson = its.stream()
@@ -516,6 +634,10 @@ public class RunController {
         // Show the case as it was when it entered the run.
         var snap = versions.findByTestCaseIdAndVersion(c.getId(), i.getCaseVersion());
         List<TestRunItemHistory> attempts = history.findByItemIdOrderByExecutedAtDesc(i.getId());
+        Map<Long, List<Map<String, Object>>> shots = attempts.isEmpty() ? Map.of() : attachments
+                .listByHistoryIds(attempts.stream().map(TestRunItemHistory::getId).toList()).stream()
+                .collect(Collectors.groupingBy(row -> (Long) row[2],
+                        Collectors.mapping(row -> Map.<String, Object>of("id", row[0], "name", row[1]), Collectors.toList())));
         Set<Long> userIds = new HashSet<>();
         attempts.forEach(h -> userIds.add(h.getExecutedBy()));
         userIds.add(i.getAssigneeId());
@@ -530,7 +652,8 @@ public class RunController {
         caseView.put("priority", snap.map(TestCaseVersion::getPriority).orElse(c.getPriority()));
         caseView.put("type", snap.map(TestCaseVersion::getType).orElse(c.getType()));
         caseView.put("tags", CaseController.tagNames(c));
-        caseView.put("moduleName", modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null));
+        caseView.put("moduleName", c.getModuleId() == null ? NO_MODULE
+                : modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null));
         caseView.put("version", i.getCaseVersion());
         caseView.put("currentVersion", c.getVersion());
 
@@ -556,6 +679,7 @@ public class RunController {
             m.put("bugLink", h.getBugLink());
             m.put("executedBy", refs.get(h.getExecutedBy()));
             m.put("executedAt", h.getExecutedAt());
+            m.put("attachments", shots.getOrDefault(h.getId(), List.of()));
             return m;
         }).toList());
         return out;

@@ -21,7 +21,8 @@ public class TestCase {
     @Column(name = "project_id", nullable = false)
     private Long projectId;
 
-    @Column(name = "module_id", nullable = false)
+    /** Null: the case is not in any module. */
+    @Column(name = "module_id")
     private Long moduleId;
 
     /** Per-project number: SHOP-42 has number 42. */

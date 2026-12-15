@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { api, prefetch, refresh, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, fmtDate, fmtDateTime } from '../api.js'
 import {
-  Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, Segmented, Skeleton, Spinner, TagChip, TagInput,
+  Avatar, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ResultPill, Segmented, Skeleton, Spinner, TagChip, TagInput,
   useConfirm, useToast,
 } from '../ui/ui.jsx'
+import { ImportCases } from './ImportCsv.jsx'
+
+export const NO_MODULE = 'No module'
 
 /** Builds [{...module, children, depth, total}] from the flat list; total counts cases in sub-modules too. */
 export function buildTree(modules) {
@@ -44,11 +47,12 @@ export default function CasesTab({ project, onChange }) {
   const casesApi = useApi(`/api/projects/${pid}/cases?status=ALL`)
   const tagsApi = useApi(`/api/projects/${pid}/tags`)
 
-  const moduleId = params.get('module') ? Number(params.get('module')) : null
+  // A module id, 'none' for cases without a module, or null for all cases.
+  const moduleParam = params.get('module')
+  const moduleId = moduleParam === 'none' ? 'none' : moduleParam ? Number(moduleParam) : null
   const tag = params.get('tag')
   const openCase = params.get('case')
-  // A case needs a module, so ?new=1 waits for the modules and is ignored when there are none.
-  const creating = params.get('new') === '1' && mods.data?.length > 0
+  const creating = params.get('new') === '1' && !!mods.data
   const [q, setQ] = useState('')
   const [status, setStatus] = useState('ACTIVE')
   const [prio, setPrio] = useState('')
@@ -57,7 +61,7 @@ export default function CasesTab({ project, onChange }) {
   const setParam = (k, v) => setParams((p) => { const n = new URLSearchParams(p); v == null || v === '' ? n.delete(k) : n.set(k, v); return n })
 
   const { roots, byId } = useMemo(() => buildTree(mods.data || []), [mods.data])
-  const inModules = useMemo(() => (moduleId && byId.size ? subtreeIds(byId, moduleId) : null), [moduleId, byId])
+  const inModules = useMemo(() => (moduleId === 'none' ? new Set([null]) : moduleId && byId.size ? subtreeIds(byId, moduleId) : null), [moduleId, byId])
 
   const list = useMemo(() => (casesApi.data || []).filter((c) =>
     c.status === status
@@ -93,14 +97,12 @@ export default function CasesTab({ project, onChange }) {
   }
 
   const [tagModal, setTagModal] = useState(null) // 'add' | 'remove'
-  const noModules = mods.data && mods.data.length === 0
-  useEffect(() => {
-    if (noModules && params.get('new') === '1') setParams((p) => { const n = new URLSearchParams(p); n.delete('new'); return n }, { replace: true })
-  }, [noModules, params, setParams])
+  const [importing, setImporting] = useState(false)
 
   return (
     <div className="workspace">
       <ModuleTree project={project} roots={roots} byId={byId} loading={!mods.data} selected={moduleId}
+                  looseCases={(casesApi.data || []).filter((c) => c.status === 'ACTIVE' && c.moduleId == null).length}
                   totalCases={(casesApi.data || []).filter((c) => c.status === 'ACTIVE').length}
                   onSelect={(id) => setParam('module', id)} onChanged={reloadAll} />
 
@@ -113,9 +115,9 @@ export default function CasesTab({ project, onChange }) {
               {PRIORITIES.map((p) => <option key={p} value={p}>{PRIORITY_LABELS[p]}</option>)}
             </select>
             <Segmented size="sm" value={status} onChange={setStatus} options={[{ value: 'ACTIVE', label: 'Active' }, { value: 'ARCHIVED', label: 'Archived' }]} />
+            {!readOnly && <button className="btn btn-ghost" onClick={() => setImporting(true)}>Import CSV</button>}
             {!readOnly && (
-              <button className="btn" disabled={noModules} title={noModules ? 'Create a module first' : ''}
-                      onClick={() => setParam('new', '1')}><Icon name="plus" size={15} /> New case</button>
+              <button className="btn" onClick={() => setParam('new', '1')}><Icon name="plus" size={15} /> New case</button>
             )}
           </div>
           {tagsApi.data?.length > 0 && (
@@ -127,7 +129,7 @@ export default function CasesTab({ project, onChange }) {
           )}
           <div style={{ padding: '10px 14px 4px' }} className="row between small muted">
             <span>
-              {moduleId && byId.get(moduleId) ? <b style={{ color: 'var(--ink)' }}>{modulePath(byId, moduleId)}</b> : 'All modules'}
+              {moduleId && byId.get(moduleId) ? <b style={{ color: 'var(--ink)' }}>{modulePath(byId, moduleId)}</b> : moduleId === 'none' ? <b style={{ color: 'var(--ink)' }}>{NO_MODULE}</b> : 'All modules'}
               {tag && <> · #{tag}</>} · {list.length} case{list.length === 1 ? '' : 's'}
             </span>
             {(moduleId || tag || q || prio) && <button className="link-btn" onClick={() => { setParams({}); setQ(''); setPrio('') }}>Clear filters</button>}
@@ -152,7 +154,7 @@ export default function CasesTab({ project, onChange }) {
                         <div className="case-title">{c.title}</div>
                         {c.tags.length > 0 && <div className="case-meta">{c.tags.map((t) => <TagChip key={t} name={t} />)}</div>}
                       </td>
-                      <td className="hide-sm muted">{modulePath(byId, c.moduleId)}</td>
+                      <td className="hide-sm muted">{modulePath(byId, c.moduleId) || '–'}</td>
                       <td><PriorityTag p={c.priority} /></td>
                       <td className="hide-sm muted small">{fmtDate(c.updatedAt)}</td>
                     </tr>
@@ -160,8 +162,6 @@ export default function CasesTab({ project, onChange }) {
                 </tbody>
               </table>
             </div>
-          ) : noModules ? (
-            <Empty icon="▤" title="Start with a module">Modules group your cases, like Login, Cart or Checkout. Add one on the left.</Empty>
           ) : (
             <Empty icon="✎" title={q || tag || prio ? 'No matching cases' : status === 'ARCHIVED' ? 'No archived cases' : 'No test cases here yet'}
                    action={!q && !tag && !prio && status === 'ACTIVE' && !readOnly && <button className="btn" onClick={() => setParam('new', '1')}>Write the first case</button>} />
@@ -206,6 +206,7 @@ export default function CasesTab({ project, onChange }) {
         )}
       </div>
 
+      {importing && <ImportCases project={project} onClose={() => setImporting(false)} onDone={() => { setImporting(false); reloadAll() }} />}
       {tagModal && (
         <BulkTags mode={tagModal} count={selected.size} suggestions={(tagsApi.data || []).map((t) => t.name)} onClose={() => setTagModal(null)}
                   onApply={(tags) => { setTagModal(null); bulk(tagModal === 'add' ? { addTags: tags } : { removeTags: tags }, `Tags ${tagModal === 'add' ? 'added' : 'removed'}`) }} />
@@ -213,7 +214,7 @@ export default function CasesTab({ project, onChange }) {
 
       {(creating || openCase) && (
         <CaseDrawer key={openCase || 'new'} project={project} caseId={openCase ? Number(openCase) : null} byId={byId}
-                    defaultModule={moduleId || roots[0]?.id} tagSuggestions={(tagsApi.data || []).map((t) => t.name)} readOnly={readOnly}
+                    defaultModule={moduleId === 'none' ? null : moduleId} tagSuggestions={(tagsApi.data || []).map((t) => t.name)} readOnly={readOnly}
                     onClose={() => setParams((p) => { const n = new URLSearchParams(p); n.delete('case'); n.delete('new'); return n })}
                     onSaved={(c) => {
                       reloadAll()
@@ -227,7 +228,7 @@ export default function CasesTab({ project, onChange }) {
 
 /* ---------------- module tree ---------------- */
 
-function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSelect, onChanged }) {
+function ModuleTree({ project, roots, byId, loading, selected, totalCases, looseCases, onSelect, onChanged }) {
   const toast = useToast()
   const confirm = useConfirm()
   const isPM = project.myRole === 'TEST_MANAGER'
@@ -301,6 +302,11 @@ function ModuleTree({ project, roots, byId, loading, selected, totalCases, onSel
         <span className="tw">◎</span><span className="tn">All cases</span><span className="tc">{totalCases}</span>
       </div>
       {loading ? <Spinner /> : roots.map(renderNode)}
+      {(looseCases > 0 || selected === 'none') && (
+        <div className={`tree-node ${selected === 'none' ? 'active' : ''}`} onClick={() => onSelect('none')}>
+          <span className="tw">•</span><span className="tn">{NO_MODULE}</span><span className="tc">{looseCases}</span>
+        </div>
+      )}
       {adding === 'root' && <InlineInput placeholder="Module name, e.g. Login" indent={1} onSubmit={(v) => create(v, null)} onCancel={() => setAdding(null)} />}
       {!loading && !roots.length && adding !== 'root' && (
         <p className="muted small" style={{ padding: '8px 6px' }}>
@@ -337,7 +343,7 @@ function BulkTags({ mode, count, suggestions, onClose, onApply }) {
 
 /* ---------------- case drawer: view + edit ---------------- */
 
-const emptyCase = (moduleId) => ({ moduleId, title: '', preconditions: '', steps: [{ action: '', expected: '' }], priority: 'MEDIUM', type: 'Functional', tags: [] })
+const emptyCase = (moduleId) => ({ moduleId, title: '', preconditions: '', steps: [{ action: '', expected: '' }], priority: 'MEDIUM', type: '', tags: [] })
 
 function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, readOnly, onClose, onSaved, onDeleted }) {
   const toast = useToast()
@@ -346,18 +352,11 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
   const { data: c, error, setData } = useApi(caseId ? `/api/cases/${caseId}` : null)
   const [editing, setEditing] = useState(!caseId)
   const [form, setForm] = useState(caseId ? null : emptyCase(defaultModule))
+  const [tab, setTab] = useState('details')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
   const titleRef = useRef(null)
   const original = useRef(JSON.stringify(form))
-
-  // A new case opened before the modules loaded gets the first module once they arrive.
-  useEffect(() => {
-    if (form && !form.moduleId && defaultModule) {
-      setForm((f) => ({ ...f, moduleId: defaultModule }))
-      original.current = JSON.stringify({ ...form, moduleId: defaultModule })
-    }
-  }, [defaultModule]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const dirty = editing && form && JSON.stringify(form) !== original.current
   const confirmLeave = async () => !dirty || confirm('Discard your changes?', 'What you typed in this case will be lost.', { danger: true, ok: 'Discard' })
@@ -373,7 +372,6 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
   const save = async () => {
     if (busy) return
     if (!form.title.trim()) { setErr('Give the case a title'); titleRef.current?.focus(); return }
-    if (!form.moduleId) { setErr('Pick a module'); return }
     setBusy(true)
     setErr(null)
     try {
@@ -422,12 +420,13 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
           {caseId && c.usedInRuns && <div className="banner">This case is used in runs. Changing its content saves a new version; past runs keep showing the version they tested.</div>}
           <Field label="Title"><input ref={titleRef} autoFocus value={form.title} placeholder="Login with valid email and password" onChange={(e) => setForm({ ...form, title: e.target.value })} /></Field>
           <div className="grid-2">
-            <Field label="Module">
-              <select value={form.moduleId || ''} onChange={(e) => setForm({ ...form, moduleId: Number(e.target.value) })}>
+            <Field label="Module" hint="optional">
+              <select value={form.moduleId || ''} onChange={(e) => setForm({ ...form, moduleId: Number(e.target.value) || null })}>
+                <option value="">{NO_MODULE}</option>
                 {[...byId.values()].map((m) => <option key={m.id} value={m.id}>{modulePath(byId, m.id)}</option>)}
               </select>
             </Field>
-            <Field label="Type">
+            <Field label="Type" hint="optional">
               <input list="case-types" value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value })} />
               <datalist id="case-types">{CASE_TYPES.map((t) => <option key={t} value={t} />)}</datalist>
             </Field>
@@ -483,8 +482,10 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
     }>
       <div className="stack">
         {c.status === 'ARCHIVED' && <div className="banner">Archived: hidden from new runs, still visible in past runs.</div>}
+        <div><Segmented value={tab} onChange={setTab} options={[{ value: 'details', label: 'Details' }, { value: 'results', label: 'Test results' }, { value: 'edits', label: 'Edit history' }]} /></div>
+        {tab !== 'details' ? <CaseHistory caseId={c.id} tab={tab} /> : <>
         <dl className="kv">
-          <dt>Module</dt><dd>{modulePath(byId, c.moduleId)}</dd>
+          <dt>Module</dt><dd>{modulePath(byId, c.moduleId) || '–'}</dd>
           <dt>Priority</dt><dd><PriorityTag p={c.priority} /></dd>
           <dt>Type</dt><dd>{c.type || '–'}</dd>
           <dt>Tags</dt><dd className="chips">{c.tags.length ? c.tags.map((t) => <TagChip key={t} name={t} />) : '–'}</dd>
@@ -494,8 +495,68 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
           <div className="eyebrow" style={{ marginBottom: 6 }}>Steps</div>
           <StepsView steps={c.steps} />
         </div>
+        </>}
       </div>
     </Drawer>
+  )
+}
+
+/** Results recorded for this case in every run, or every edit made to it. */
+function CaseHistory({ caseId, tab }) {
+  const { data, error, reload } = useApi(`/api/cases/${caseId}/history`)
+  if (error) return <ErrorBox error={error} onRetry={reload} />
+  if (!data) return <Spinner />
+
+  if (tab === 'results') {
+    if (!data.results.length) return <p className="muted">This case has not been executed yet.</p>
+    return (
+      <div className="history">
+        {data.results.map((h, i) => (
+          <div key={i} className="h-item">
+            <Avatar name={h.executedBy?.name || '?'} size={26} />
+            <div className="h-body">
+              <div className="row row-wrap"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span></div>
+              <div className="small"><Link to={`/runs/${h.runId}?item=${h.itemId}`}>{h.runName}</Link>{h.build && <span className="muted"> · build {h.build}</span>}</div>
+              {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
+              {h.bugLink && (/^https?:/i.test(h.bugLink) ? <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a> : <span className="small">{h.bugLink}</span>)}
+            </div>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  const edits = [...data.versions.map((v, i) => ({ ...v, old: data.versions[i + 1] })), ...data.changes]
+    .sort((a, b) => new Date(b.editedAt) - new Date(a.editedAt))
+  return (
+    <div className="history">
+      {edits.map((v, i) => {
+        const old = v.old
+        const changed = old && ['title', 'preconditions', 'steps', 'priority', 'type']
+          .filter((k) => JSON.stringify(v[k]) !== JSON.stringify(old[k]))
+        return (
+          <div key={i} className="h-item">
+            <Avatar name={v.editedBy?.name || '?'} size={26} />
+            <div className="h-body">
+              <div className="row row-wrap"><b>{v.editedBy?.name}</b>{v.version && <span>v{v.version}</span>}<span className="muted small">{fmtDateTime(v.editedAt)}</span></div>
+              <div style={{ whiteSpace: 'pre-line' }}>{v.note || (changed ? `Changed ${changed.join(', ')}` : 'Created')}</div>
+              {v.version && <details style={{ marginTop: 4 }}>
+                <summary className="small muted" style={{ cursor: 'pointer' }}>Show this version</summary>
+                <div className="stack" style={{ marginTop: 8 }}>
+                  <dl className="kv">
+                    <dt>Title</dt><dd>{v.title}</dd>
+                    <dt>Priority</dt><dd><PriorityTag p={v.priority} /></dd>
+                    <dt>Type</dt><dd>{v.type || '–'}</dd>
+                  </dl>
+                  {v.preconditions && <div className="note">{v.preconditions}</div>}
+                  <StepsView steps={v.steps} />
+                </div>
+              </details>}
+            </div>
+          </div>
+        )
+      })}
+    </div>
   )
 }
 

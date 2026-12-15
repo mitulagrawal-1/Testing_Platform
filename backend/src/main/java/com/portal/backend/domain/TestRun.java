@@ -73,6 +73,7 @@ public class TestRun {
     public void setStatus(Enums.RunStatus status) { this.status = status; }
     public Long getCreatedBy() { return createdBy; }
     public Instant getCreatedAt() { return createdAt; }
+    public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getClosedAt() { return closedAt; }
     public void setClosedAt(Instant closedAt) { this.closedAt = closedAt; }
     public Enums.RunKind getKind() { return kind == null ? Enums.RunKind.ROUTINE : kind; }

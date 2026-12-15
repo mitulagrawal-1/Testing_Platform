@@ -24,18 +24,20 @@ public class AuthSetup {
     /**
      * Older databases only allowed the roles TEST_MANAGER and TESTER (Hibernate created a CHECK constraint
      * from the enum). Drop those so SUPER_ADMIN can be stored; the API validates roles itself.
+     * They also required a module on every case; ddl-auto=update never drops a NOT NULL, so do it here.
      */
     @Bean
     @Order(0)
-    public ApplicationRunner allowNewRoles(JdbcTemplate jdbc) {
+    public ApplicationRunner relaxOldConstraints(JdbcTemplate jdbc) {
         return args -> {
             for (String sql : new String[] {
                     "ALTER TABLE app_users DROP CONSTRAINT IF EXISTS app_users_role_check",
-                    "ALTER TABLE project_members DROP CONSTRAINT IF EXISTS project_members_role_check"}) {
+                    "ALTER TABLE project_members DROP CONSTRAINT IF EXISTS project_members_role_check",
+                    "ALTER TABLE test_cases ALTER COLUMN module_id DROP NOT NULL"}) {
                 try {
                     jdbc.execute(sql);
                 } catch (Exception e) {
-                    log.warn("Could not relax role constraint: {}", e.getMessage());
+                    log.warn("Could not relax old constraint: {}", e.getMessage());
                 }
             }
         };

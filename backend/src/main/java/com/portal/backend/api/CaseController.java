@@ -17,6 +17,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
 
+import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
 
@@ -33,9 +34,14 @@ public class CaseController {
     private final TagRepo tags;
     private final TestRunItemRepo runItems;
     private final TestRunRepo runs;
+    private final TestRunItemHistoryRepo results;
+    private final CaseChangeRepo changes;
 
     public CaseController(Access access, ProjectRepo projects, ModuleRepo modules, TestCaseRepo cases,
-                          TestCaseVersionRepo versions, TagRepo tags, TestRunItemRepo runItems, TestRunRepo runs) {
+                          TestCaseVersionRepo versions, TagRepo tags, TestRunItemRepo runItems, TestRunRepo runs,
+                          TestRunItemHistoryRepo results, CaseChangeRepo changes) {
+        this.changes = changes;
+        this.results = results;
         this.runs = runs;
         this.access = access;
         this.projects = projects;
@@ -47,7 +53,7 @@ public class CaseController {
     }
 
     public record CaseBody(
-            @NotNull Long moduleId,
+            Long moduleId,
             @NotBlank @Size(max = 250) String title,
             @Size(max = 10000) String preconditions,
             @Size(max = 100) List<Step> steps,
@@ -63,6 +69,18 @@ public class CaseController {
             Long moduleId,
             CaseStatus status) {}
 
+    /** One CSV row; module is a path like "Checkout / Payment", created if missing; empty means no module. */
+    public record ImportRow(
+            @Size(max = 500) String module,
+            @NotBlank @Size(max = 250) String title,
+            @Size(max = 10000) String preconditions,
+            @Size(max = 100) List<Step> steps,
+            Priority priority,
+            @Size(max = 40) String type,
+            @Size(max = 30) List<String> tags) {}
+
+    public record ImportBody(@NotNull @Size(min = 1, max = 2000) List<@Valid ImportRow> rows) {}
+
     // ---- read ----
 
     @GetMapping("/projects/{pid}/cases")
@@ -76,7 +94,7 @@ public class CaseController {
         Project p = access.project(me, pid);
         List<TestModule> mods = modules.findByProjectIdOrderByNameAsc(pid);
         Set<Long> moduleIds = moduleId == null ? null
-                : includeSub ? ModuleController.subtree(List.of(moduleId), mods) : Set.of(moduleId);
+                : includeSub ? ModuleController.subtree(List.of(moduleId), mods) : Collections.singleton(moduleId); // unlike Set.of(), allows contains(null)
         String tagName = tag == null ? null : normalizeTag(tag);
         String query = q == null ? null : q.trim().toLowerCase();
         Map<Long, String> modNames = mods.stream().collect(Collectors.toMap(TestModule::getId, TestModule::getName));
@@ -96,6 +114,45 @@ public class CaseController {
     @Transactional(readOnly = true)
     public Dto.CaseDetail get(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
         return detail(access.testCase(me, id));
+    }
+
+    public record VersionView(int version, String title, String preconditions, List<Step> steps, Priority priority,
+                              String type, Dto.UserRef editedBy, Instant editedAt) {}
+
+    public record ResultView(Result result, String comment, String bugLink, Dto.UserRef executedBy, Instant executedAt,
+                             Long runId, String runName, String build, Long itemId) {}
+
+    public record ChangeView(String note, Dto.UserRef editedBy, Instant editedAt) {}
+
+    public record CaseHistory(List<VersionView> versions, List<ChangeView> changes, List<ResultView> results) {}
+
+    /** Every saved version of the case, its module and tag changes, and every result recorded for it in any run. Newest first. */
+    @GetMapping("/cases/{id}/history")
+    @Transactional(readOnly = true)
+    public CaseHistory history(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
+        access.testCase(me, id);
+        List<TestCaseVersion> saved = versions.findByTestCaseIdOrderByVersionDesc(id);
+        List<CaseChange> moves = changes.findByTestCaseIdOrderByCreatedAtDesc(id);
+        Map<Long, TestRunItem> itemById = runItems.findByTestCaseIdIn(List.of(id)).stream()
+                .collect(Collectors.toMap(TestRunItem::getId, i -> i));
+        List<TestRunItemHistory> attempts = results.findByItemIdInOrderByExecutedAtDesc(itemById.keySet());
+        Map<Long, TestRun> runById = runs.findByIdIn(itemById.values().stream().map(TestRunItem::getRunId).toList()).stream()
+                .collect(Collectors.toMap(TestRun::getId, r -> r));
+        Set<Long> userIds = new HashSet<>();
+        saved.forEach(v -> userIds.add(v.getCreatedBy()));
+        moves.forEach(m -> userIds.add(m.getUserId()));
+        attempts.forEach(h -> userIds.add(h.getExecutedBy()));
+        Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
+
+        return new CaseHistory(
+                saved.stream().map(v -> new VersionView(v.getVersion(), v.getTitle(), v.getPreconditions(), v.getSteps(),
+                        v.getPriority(), v.getType(), refs.get(v.getCreatedBy()), v.getCreatedAt())).toList(),
+                moves.stream().map(m -> new ChangeView(m.getNote(), refs.get(m.getUserId()), m.getCreatedAt())).toList(),
+                attempts.stream().map(h -> {
+                    TestRun r = runById.get(itemById.get(h.getItemId()).getRunId());
+                    return new ResultView(h.getResult(), h.getComment(), h.getBugLink(), refs.get(h.getExecutedBy()),
+                            h.getExecutedAt(), r.getId(), r.getName(), r.getBuild(), h.getItemId());
+                }).toList());
     }
 
     @GetMapping("/projects/{pid}/tags")
@@ -127,7 +184,48 @@ public class CaseController {
         return detail(c);
     }
 
-    /** Content changes (title, preconditions, steps, priority, type) save a new version; tags and module don't. */
+    /** Creates many cases at once from a CSV file. All-or-nothing: any bad row rejects the whole file. */
+    @PostMapping("/projects/{pid}/cases/import")
+    public Map<String, Object> importCases(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long pid,
+                                           @Valid @RequestBody ImportBody body) {
+        Project p = access.lockCounters(access.writableProject(me, pid));
+        List<TestModule> mods = new ArrayList<>(modules.findByProjectIdOrderByNameAsc(pid));
+        int before = mods.size();
+        for (ImportRow row : body.rows()) {
+            Long moduleId = modulePath(pid, row.module(), mods);
+            CaseBody cb = new CaseBody(moduleId, row.title(), row.preconditions(), row.steps(), row.priority(), row.type(), row.tags());
+            TestCase c = new TestCase(pid, moduleId, p.nextCaseNumber(), me.getId());
+            applyContent(c, cb);
+            setTags(c, cb.tags());
+            c = cases.save(c);
+            versions.save(new TestCaseVersion(c, me.getId()));
+        }
+        return Map.of("created", body.rows().size(), "modulesCreated", mods.size() - before);
+    }
+
+    /** Finds "A / B / C" by name (any case), creating the missing levels. Null when the path is empty. */
+    private Long modulePath(Long pid, String path, List<TestModule> mods) {
+        if (path == null) return null;
+        List<String> parts = Arrays.stream(path.split("/")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        if (parts.size() > ModuleController.MAX_DEPTH) throw Access.bad("Module \"" + path + "\" is deeper than " + ModuleController.MAX_DEPTH + " levels");
+        Long parent = null;
+        for (String name : parts) {
+            if (name.length() > 120) throw Access.bad("Module names can be at most 120 characters");
+            Long par = parent;
+            TestModule m = mods.stream()
+                    .filter(x -> Objects.equals(x.getParentId(), par) && x.getName().equalsIgnoreCase(name))
+                    .findFirst()
+                    .orElseGet(() -> {
+                        TestModule created = modules.save(new TestModule(pid, par, name, null));
+                        mods.add(created);
+                        return created;
+                    });
+            parent = m.getId();
+        }
+        return parent;
+    }
+
+    /** Content changes (title, preconditions, steps, priority, type) save a new version; tags and module are logged as changes instead. */
     @PutMapping("/cases/{id}")
     public Dto.CaseDetail update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                  @Valid @RequestBody CaseBody body) {
@@ -136,10 +234,13 @@ public class CaseController {
         if (c.getStatus() == CaseStatus.ARCHIVED) throw Access.conflict("This case is archived. Restore it to edit it");
         checkModule(c.getProjectId(), body.moduleId());
         String before = fingerprint(c);
+        Long oldModule = c.getModuleId();
+        List<String> oldTags = tagNames(c);
         applyContent(c, body);
         c.setModuleId(body.moduleId());
         setTags(c, body.tags());
         bumpIfChanged(c, before, me);
+        logMoves(c, oldModule, oldTags, me);
         c.touch();
         return detail(c);
     }
@@ -174,6 +275,7 @@ public class CaseController {
         if (!access.isManager(me, c.getProjectId())) throw Access.forbidden("Only a Test Manager can delete test cases. Archive it instead");
         if (runItems.existsByTestCaseId(id)) throw Access.conflict("This case is used in runs. Archive it instead, so run history stays intact");
         versions.deleteByTestCaseId(id);
+        changes.deleteByTestCaseId(id);
         cases.delete(c);
     }
 
@@ -195,12 +297,15 @@ public class CaseController {
                 throw Access.conflict(key(access.project(me, pid), c) + " is archived. Restore it before editing");
             }
             String before = fingerprint(c);
+            Long oldModule = c.getModuleId();
+            List<String> oldTags = tagNames(c);
             if (body.addTags() != null) addTags(c, body.addTags());
             if (!remove.isEmpty()) c.getTags().removeIf(t -> remove.contains(t.getName()));
             if (body.priority() != null) c.setPriority(body.priority());
             if (body.moduleId() != null) c.setModuleId(body.moduleId());
             if (body.status() != null) c.setStatus(body.status());
             bumpIfChanged(c, before, me);
+            logMoves(c, oldModule, oldTags, me);
             c.touch();
         }
         if (body.status() == CaseStatus.ARCHIVED) dropFromOpenRuns(list.stream().map(TestCase::getId).toList());
@@ -238,12 +343,31 @@ public class CaseController {
         }
     }
 
+    /** Logs what changed in the case's module and tags, if anything. */
+    private void logMoves(TestCase c, Long oldModule, List<String> oldTags, AppUser me) {
+        List<String> notes = new ArrayList<>();
+        if (!Objects.equals(oldModule, c.getModuleId())) {
+            notes.add("Module: " + moduleName(oldModule) + " → " + moduleName(c.getModuleId()));
+        }
+        List<String> now = tagNames(c);
+        List<String> added = now.stream().filter(t -> !oldTags.contains(t)).toList();
+        List<String> removed = oldTags.stream().filter(t -> !now.contains(t)).toList();
+        if (!added.isEmpty()) notes.add("Added tags: " + String.join(", ", added));
+        if (!removed.isEmpty()) notes.add("Removed tags: " + String.join(", ", removed));
+        if (!notes.isEmpty()) changes.save(new CaseChange(c.getId(), me.getId(), String.join("\n", notes)));
+    }
+
+    private String moduleName(Long id) {
+        return id == null ? "No module" : modules.findById(id).map(TestModule::getName).orElse("?");
+    }
+
     private static String fingerprint(TestCase c) {
         return String.join("\u0001", String.valueOf(c.getTitle()), String.valueOf(c.getPreconditions()),
                 String.valueOf(c.getSteps()), String.valueOf(c.getPriority()), String.valueOf(c.getType()));
     }
 
     private void checkModule(Long pid, Long moduleId) {
+        if (moduleId == null) return;
         TestModule m = modules.findById(moduleId).orElseThrow(() -> Access.notFound("Module"));
         if (!m.getProjectId().equals(pid)) throw Access.bad("Module is not in this project");
     }
@@ -295,7 +419,7 @@ public class CaseController {
 
     private Dto.CaseDetail detail(TestCase c) {
         Project p = projects.findById(c.getProjectId()).orElseThrow();
-        String moduleName = modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null);
+        String moduleName = c.getModuleId() == null ? null : modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null);
         return new Dto.CaseDetail(c.getId(), key(p, c), c.getNumber(), c.getModuleId(), moduleName, c.getTitle(),
                 c.getPreconditions(), c.getSteps(), c.getPriority(), c.getType(), c.getStatus(), c.getVersion(),
                 tagNames(c), access.userRef(c.getCreatedBy()), c.getCreatedAt(), c.getUpdatedAt(),

@@ -112,14 +112,14 @@ export function ImportRuns({ project, onClose, onDone }) {
     }
     return {
       run: r.run, build: r.build || null, caseKey: r.case, result, comment: r.comment || null,
-      bugLink: r.buglink || null, executedBy: r.executedby || null, executedAt,
+      bugLink: r.buglink || null, os: r.os || null, browser: r.browser || null, executedBy: r.executedby || null, executedAt,
     }
   }
   return (
     <CsvImport title={`Import past runs into ${project.key}`} onClose={onClose} onDone={onDone}
                endpoint={`/api/projects/${project.id}/runs/import`} toRow={toRow} fileName="past-runs.csv"
-               columns={<><b>Run</b> (rows with the same name form one run), <b>Case</b> (its ID, e.g. {project.key}-12), <b>Result</b>, Comment, Bug link, Build, Executed by (a member's email; you if empty), Executed at. Each run is imported as completed.</>}
-               template={`Run,Build,Case,Result,Comment,Bug link,Executed by,Executed at\n"Release 1.0 regression",1.0.0,${project.key}-1,Passed,,,,2026-03-14 10:30\n"Release 1.0 regression",1.0.0,${project.key}-2,Failed,"Step 2 shows an error",https://jira.example.com/BUG-1,,2026-03-14 11:00\n`}
+               columns={<><b>Run</b> (rows with the same name form one run), <b>Case</b> (its ID, e.g. {project.key}-12), <b>Result</b>, Comment, Bug link, OS, Browser, Build, Executed by (a member's email; you if empty), Executed at. Each run is imported as completed.</>}
+               template={`Run,Build,Case,Result,Comment,Bug link,OS,Browser,Executed by,Executed at\n"Release 1.0 regression",1.0.0,${project.key}-1,Passed,,,Windows 11,Chrome,,2026-03-14 10:30\n"Release 1.0 regression",1.0.0,${project.key}-2,Failed,"Step 2 shows an error",https://jira.example.com/BUG-1,Windows 11,Chrome,,2026-03-14 11:00\n`}
                summary={(r) => `${r.runs} run${r.runs === 1 ? '' : 's'} imported with ${r.results} results`} />
   )
 }

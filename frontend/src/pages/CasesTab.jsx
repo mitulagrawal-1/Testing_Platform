@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
-import { api, prefetch, refresh, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, fmtDate, fmtDateTime } from '../api.js'
+import { api, prefetch, refresh, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, envText, fmtDate, fmtDateTime } from '../api.js'
 import {
   Avatar, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ResultPill, Segmented, Skeleton, Spinner, TagChip, TagInput,
   useConfirm, useToast,
@@ -515,7 +515,7 @@ function CaseHistory({ caseId, tab }) {
           <div key={i} className="h-item">
             <Avatar name={h.executedBy?.name || '?'} size={26} />
             <div className="h-body">
-              <div className="row row-wrap"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span></div>
+              <div className="row row-wrap"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span>{envText(h) && <span className="muted small">{envText(h)}</span>}</div>
               <div className="small"><Link to={`/runs/${h.runId}?item=${h.itemId}`}>{h.runName}</Link>{h.build && <span className="muted"> · build {h.build}</span>}</div>
               {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
               {h.bugLink && (/^https?:/i.test(h.bugLink) ? <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a> : <span className="small">{h.bugLink}</span>)}

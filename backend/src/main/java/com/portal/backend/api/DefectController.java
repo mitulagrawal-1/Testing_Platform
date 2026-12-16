@@ -491,6 +491,8 @@ public class DefectController {
             failure.put("result", source.getResult());
             failure.put("comment", source.getComment());
             failure.put("bugLink", source.getBugLink());
+            failure.put("os", source.getOs());
+            failure.put("browser", source.getBrowser());
             failure.put("executedAt", source.getExecutedAt());
             failure.put("executedBy", access.userRef(source.getExecutedBy()));
         }

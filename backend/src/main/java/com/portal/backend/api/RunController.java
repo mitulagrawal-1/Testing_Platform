@@ -86,11 +86,13 @@ public class RunController {
     public record Upload(@Size(max = 255) String name, @NotBlank String dataUrl) {}
 
     public record ResultBody(@NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink,
+                             @Size(max = 60) String os, @Size(max = 60) String browser,
                              @Size(max = 10, message = "can hold at most 10 screenshots") List<@Valid Upload> attachments) {}
 
     /** One CSV row of a past run: which run, which case (by key, e.g. SHOP-12) and its result. */
     public record PastRow(@NotBlank @Size(max = 200) String run, @Size(max = 100) String build, @NotBlank String caseKey,
                           @NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink,
+                          @Size(max = 60) String os, @Size(max = 60) String browser,
                           String executedBy, Instant executedAt) {}
 
     public record PastRuns(@NotNull @Size(min = 1, max = 5000) List<@Valid PastRow> rows) {}
@@ -282,7 +284,8 @@ public class RunController {
         if (body.result() == Result.BLOCKED && comment == null) throw Access.bad("Add the reason it is blocked");
         List<Upload> ups = body.attachments() == null ? List.of() : body.attachments();
         List<byte[]> decoded = ups.stream().map(RunController::decodeImage).toList(); // validate before saving anything
-        i.record(body.result(), comment, Access.clean(body.bugLink()), me.getId());
+        i.record(body.result(), comment, Access.clean(body.bugLink()),
+                Access.clean(body.os()), Access.clean(body.browser()), me.getId(), Instant.now());
         TestRunItemHistory h = history.save(new TestRunItemHistory(i));
         for (int k = 0; k < ups.size(); k++) {
             String type = ups.get(k).dataUrl().substring(5, ups.get(k).dataUrl().indexOf(';'));
@@ -373,7 +376,8 @@ public class RunController {
                 people.add(by);
                 TestRunItem i = new TestRunItem(r.getId(), c.getId(), c.getVersion());
                 i.setAssigneeId(by);
-                i.record(row.result(), Access.clean(row.comment()), Access.clean(row.bugLink()), by,
+                i.record(row.result(), Access.clean(row.comment()), Access.clean(row.bugLink()),
+                        Access.clean(row.os()), Access.clean(row.browser()), by,
                         row.executedAt() == null ? now : row.executedAt());
                 i = items.save(i);
                 history.save(new TestRunItemHistory(i));
@@ -671,12 +675,16 @@ public class RunController {
         out.put("result", i.getResult());
         out.put("comment", i.getComment());
         out.put("bugLink", i.getBugLink());
+        out.put("os", i.getOs());
+        out.put("browser", i.getBrowser());
         out.put("case", caseView);
         out.put("history", attempts.stream().map(h -> {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("result", h.getResult());
             m.put("comment", h.getComment());
             m.put("bugLink", h.getBugLink());
+            m.put("os", h.getOs());
+            m.put("browser", h.getBrowser());
             m.put("executedBy", refs.get(h.getExecutedBy()));
             m.put("executedAt", h.getExecutedAt());
             m.put("attachments", shots.getOrDefault(h.getId(), List.of()));

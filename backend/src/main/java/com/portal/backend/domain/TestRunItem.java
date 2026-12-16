@@ -35,6 +35,13 @@ public class TestRunItem {
     @Column(name = "bug_link", length = 500)
     private String bugLink;
 
+    /** Where it was tested, e.g. "Windows 11" and "Chrome 131". */
+    @Column(length = 60)
+    private String os;
+
+    @Column(length = 60)
+    private String browser;
+
     @Column(name = "executed_by")
     private Long executedBy;
 
@@ -59,6 +66,8 @@ public class TestRunItem {
     public Enums.Result getResult() { return result; }
     public String getComment() { return comment; }
     public String getBugLink() { return bugLink; }
+    public String getOs() { return os; }
+    public String getBrowser() { return browser; }
     public Long getExecutedBy() { return executedBy; }
     public Instant getExecutedAt() { return executedAt; }
 
@@ -67,19 +76,24 @@ public class TestRunItem {
         this.result = Enums.Result.UNTESTED;
         this.comment = null;
         this.bugLink = null;
+        this.os = null;
+        this.browser = null;
         this.assigneeId = assignee;
         this.caseVersion = version;
     }
 
+    /** For results nobody tested on a particular OS or browser (skips, sample data). */
     public void record(Enums.Result result, String comment, String bugLink, Long by) {
-        record(result, comment, bugLink, by, Instant.now());
+        record(result, comment, bugLink, null, null, by, Instant.now());
     }
 
-    /** Also used when importing past results, which keep their original time. */
-    public void record(Enums.Result result, String comment, String bugLink, Long by, Instant at) {
+    /** {@code at} is in the past when importing old results, which keep their original time. */
+    public void record(Enums.Result result, String comment, String bugLink, String os, String browser, Long by, Instant at) {
         this.result = result;
         this.comment = comment;
         this.bugLink = bugLink;
+        this.os = os;
+        this.browser = browser;
         this.executedBy = by;
         this.executedAt = at;
     }

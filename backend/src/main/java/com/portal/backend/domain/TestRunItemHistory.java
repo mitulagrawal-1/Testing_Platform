@@ -26,6 +26,13 @@ public class TestRunItemHistory {
     @Column(name = "bug_link", length = 500)
     private String bugLink;
 
+    /** Where it was tested, e.g. "Windows 11" and "Chrome 131". */
+    @Column(length = 60)
+    private String os;
+
+    @Column(length = 60)
+    private String browser;
+
     @Column(name = "executed_by", nullable = false)
     private Long executedBy;
 
@@ -40,6 +47,8 @@ public class TestRunItemHistory {
         this.result = item.getResult();
         this.comment = item.getComment();
         this.bugLink = item.getBugLink();
+        this.os = item.getOs();
+        this.browser = item.getBrowser();
         this.executedBy = item.getExecutedBy();
         this.executedAt = item.getExecutedAt();
     }
@@ -49,6 +58,8 @@ public class TestRunItemHistory {
     public Enums.Result getResult() { return result; }
     public String getComment() { return comment; }
     public String getBugLink() { return bugLink; }
+    public String getOs() { return os; }
+    public String getBrowser() { return browser; }
     public Long getExecutedBy() { return executedBy; }
     public Instant getExecutedAt() { return executedAt; }
 }

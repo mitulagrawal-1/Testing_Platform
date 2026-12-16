@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { api, prefetch, refresh, useApi, fmtDate, fmtDateTime, pct, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
+import { api, prefetch, refresh, useApi, BROWSER_OPTIONS, OS_OPTIONS, envText, fmtDate, fmtDateTime, pct, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
   Avatar, AvatarStack, DefectPill, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ProgressBar, ResultPill, Ring,
@@ -330,6 +330,8 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   const [result, setResult] = useState(null)
   const [comment, setComment] = useState('')
   const [bugLink, setBugLink] = useState('')
+  const [os, setOs] = useState('')
+  const [browser, setBrowser] = useState('')
   const [shots, setShots] = useState([]) // [{ name, dataUrl }] screenshots for this result
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
@@ -340,6 +342,10 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     setResult(item.result === 'UNTESTED' ? null : item.result)
     setComment('')
     setBugLink(item.bugLink || '')
+    // Testers usually stay on one machine: an untested case starts with the OS and browser used last.
+    const fresh = item.result === 'UNTESTED'
+    setOs((fresh ? localStorage.getItem('tp_os') : item.os) || '')
+    setBrowser((fresh ? localStorage.getItem('tp_browser') : item.browser) || '')
     setShots([])
   }, [item])
 
@@ -382,6 +388,8 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   // Prefetch the case we'll jump to, so "Save & next" opens it instantly.
   useEffect(() => { if (nextOpen) prefetch(`/api/run-items/${nextOpen.id}`) }, [nextOpen])
 
+  const rememberEnv = () => { localStorage.setItem('tp_os', os.trim()); localStorage.setItem('tp_browser', browser.trim()) }
+
   // Optimistic: the list and progress update and the next case opens right away;
   // the server saves in the background, and a failure is reported and rolled back.
   const save = useCallback((goNext) => {
@@ -390,10 +398,11 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     setErr(null)
     const key = item?.case?.key
     const moving = goNext && nextOpen
+    rememberEnv()
     onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
     if (moving) onNavigate(nextOpen.id)
     else setBusy(true)
-    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, attachments: shots } })
+    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, os, browser, attachments: shots } })
       .then((saved) => {
         toast(`${key}: ${RESULT_LABELS[result]}`)
         // Nothing left to open in this list: close the drawer (and offer to close the run).
@@ -401,16 +410,17 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
       })
       .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
       .finally(() => { setBusy(false); onSaved() })
-  }, [result, needsComment, comment, bugLink, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
+  }, [result, needsComment, comment, bugLink, os, browser, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
 
   // Saves a Failed result here (without moving on) and opens the defect form.
   const saveAndLog = async () => {
     if (!comment.trim() && result === 'FAILED') { setErr('Say what failed'); return }
     setErr(null)
     setBusy(true)
+    rememberEnv()
     onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
     try {
-      setData(await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, attachments: shots } }))
+      setData(await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, os, browser, attachments: shots } }))
       setLogging(true)
     } catch (e) { toast(e.message, 'error') } finally { setBusy(false); onSaved() }
   }
@@ -503,6 +513,16 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
               <textarea ref={commentRef} rows={3} value={comment} onChange={(e) => setComment(e.target.value)}
                         placeholder={result === 'BLOCKED' ? 'e.g. test environment is down' : result === 'FAILED' ? 'e.g. step 3 shows a 500 error' : ''} />
             </Field>
+            <div className="grid-2">
+              <Field label="OS" hint="optional">
+                <input list="os-options" maxLength={60} value={os} placeholder="Windows 11" onChange={(e) => setOs(e.target.value)} />
+                <datalist id="os-options">{OS_OPTIONS.map((o) => <option key={o} value={o} />)}</datalist>
+              </Field>
+              <Field label="Browser" hint="optional">
+                <input list="browser-options" maxLength={60} value={browser} placeholder="Chrome 131" onChange={(e) => setBrowser(e.target.value)} />
+                <datalist id="browser-options">{BROWSER_OPTIONS.map((b) => <option key={b} value={b} />)}</datalist>
+              </Field>
+            </div>
             <Field label="Screenshots" hint="optional · paste with Ctrl+V or attach">
               <div className="shots">
                 {shots.map((s, k) => (
@@ -535,7 +555,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
                 <div key={i} className="h-item">
                   <Avatar name={h.executedBy?.name || '?'} size={26} />
                   <div className="h-body">
-                    <div className="row"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span></div>
+                    <div className="row"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span>{envText(h) && <span className="muted small">{envText(h)}</span>}</div>
                     {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
                     {h.bugLink && <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a>}
                     {h.attachments?.length > 0 && <div className="shots" style={{ marginTop: 6 }}>{h.attachments.map((a) => <Shot key={a.id} a={a} />)}</div>}

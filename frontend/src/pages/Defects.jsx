@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import {
-  api, prefetch, refresh, useApi, fmtDate, fmtDateTime, DEFECT_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS,
+  api, prefetch, refresh, useApi, envText, fmtDate, fmtDateTime, DEFECT_STATUS_LABELS, PRIORITIES, PRIORITY_LABELS,
 } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
@@ -234,7 +234,7 @@ export function DefectDetail() {
             {data.failure && (
               <div>
                 <div className="eyebrow" style={{ marginBottom: 6 }}>What failed in the run</div>
-                <div className="row" style={{ marginBottom: 4 }}><ResultPill r={data.failure.result || 'FAILED'} /><span className="muted small">{data.failure.executedBy?.name}, {fmtDateTime(data.failure.executedAt)}</span></div>
+                <div className="row" style={{ marginBottom: 4 }}><ResultPill r={data.failure.result || 'FAILED'} /><span className="muted small">{data.failure.executedBy?.name}, {fmtDateTime(data.failure.executedAt)}</span>{envText(data.failure) && <span className="muted small">{envText(data.failure)}</span>}</div>
                 {data.failure.comment && <div className="note">{data.failure.comment}</div>}
                 {data.failure.bugLink && <a href={data.failure.bugLink} target="_blank" rel="noreferrer noopener" className="small">{data.failure.bugLink}</a>}
               </div>

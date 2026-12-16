@@ -22,6 +22,11 @@ export const PRIORITY_LABELS = { CRITICAL: 'Critical', HIGH: 'High', MEDIUM: 'Me
 
 export const CASE_TYPES = ['Functional', 'UI', 'API', 'Regression', 'Performance', 'Security', 'Usability']
 
+export const OS_OPTIONS = ['Windows 11', 'Windows 10', 'macOS', 'Linux', 'Android', 'iOS']
+export const BROWSER_OPTIONS = ['Chrome', 'Edge', 'Firefox', 'Safari', 'Samsung Internet']
+/** "Windows 11 · Chrome", or '' when neither was recorded. */
+export const envText = (r) => [r.os, r.browser].filter(Boolean).join(' · ')
+
 export const RESULTS = ['PASSED', 'FAILED', 'BLOCKED', 'SKIPPED', 'RETEST']
 export const RESULT_LABELS = {
   UNTESTED: 'Untested', PASSED: 'Passed', FAILED: 'Failed', BLOCKED: 'Blocked', SKIPPED: 'Skipped', RETEST: 'Retest',

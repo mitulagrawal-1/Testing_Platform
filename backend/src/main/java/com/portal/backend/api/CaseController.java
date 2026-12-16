@@ -119,7 +119,7 @@ public class CaseController {
     public record VersionView(int version, String title, String preconditions, List<Step> steps, Priority priority,
                               String type, Dto.UserRef editedBy, Instant editedAt) {}
 
-    public record ResultView(Result result, String comment, String bugLink, Dto.UserRef executedBy, Instant executedAt,
+    public record ResultView(Result result, String comment, String bugLink, String os, String browser, Dto.UserRef executedBy, Instant executedAt,
                              Long runId, String runName, String build, Long itemId) {}
 
     public record ChangeView(String note, Dto.UserRef editedBy, Instant editedAt) {}
@@ -150,7 +150,7 @@ public class CaseController {
                 moves.stream().map(m -> new ChangeView(m.getNote(), refs.get(m.getUserId()), m.getCreatedAt())).toList(),
                 attempts.stream().map(h -> {
                     TestRun r = runById.get(itemById.get(h.getItemId()).getRunId());
-                    return new ResultView(h.getResult(), h.getComment(), h.getBugLink(), refs.get(h.getExecutedBy()),
+                    return new ResultView(h.getResult(), h.getComment(), h.getBugLink(), h.getOs(), h.getBrowser(), refs.get(h.getExecutedBy()),
                             h.getExecutedAt(), r.getId(), r.getName(), r.getBuild(), h.getItemId());
                 }).toList());
     }

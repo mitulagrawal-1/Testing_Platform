@@ -3,8 +3,8 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, prefetch, refresh, useApi, BROWSER_OPTIONS, OS_OPTIONS, envText, fmtDate, fmtDateTime, pct, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
-  Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ProgressBar, ResultPill, Ring,
-  RunStatus, Segmented, Skeleton, Spinner, TagChip, useConfirm, useToast,
+  Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, Pager, PriorityTag, ProgressBar, ResultPill, Ring,
+  RunStatus, Segmented, Skeleton, SortTh, Spinner, TagChip, useConfirm, useTable, useToast,
 } from '../ui/ui.jsx'
 import { StepsView } from './CasesTab.jsx'
 
@@ -68,6 +68,15 @@ export default function Run() {
     && (!personF || (personF === 'none' ? !i.assignee : String(i.assignee?.id) === personF))
     && (!moduleF || String(i.moduleId) === moduleF)
     && (!q || `${i.caseKey} ${i.title}`.toLowerCase().includes(q.toLowerCase()))), [data, scope, resultF, personF, moduleF, q, user.id])
+  const table = useTable(items, {
+    key: (i) => i.caseKey,
+    title: (i) => i.title,
+    assignee: (i) => i.assignee?.name,
+    result: (i) => ['UNTESTED', ...RESULTS].indexOf(i.result),
+    lastRun: (i) => i.executedAt && new Date(i.executedAt),
+  })
+  const { setPage } = table
+  useEffect(() => { setPage(0) }, [scope, resultF, personF, moduleF, q, setPage])
 
   if (error) return <ErrorBox error={error} onRetry={reload} />
   if (!data) return <div className="card"><Skeleton rows={8} /></div>
@@ -82,7 +91,9 @@ export default function Run() {
       refresh('/api/projects')
     } catch (e) { toast(e.message, 'error') }
   }
-  const allSel = items.length > 0 && items.every((i) => selected.has(i.id))
+  // The header checkbox covers the page on screen; the bulk bar offers the rest.
+  const allSel = table.rows.every((i) => selected.has(i.id))
+  const toggleAll = () => setSelected((s) => { const n = new Set(s); table.rows.forEach((i) => (allSel ? n.delete(i.id) : n.add(i.id))); return n })
   const done = run.counts.total - run.counts.untested
   // "Start testing" opens the first case still needing a result: mine first, then anyone's.
   const isOpen = (i) => i.result === 'UNTESTED' || i.result === 'RETEST'
@@ -202,12 +213,16 @@ export default function Run() {
                 <table className="table">
                   <thead>
                     <tr>
-                      {can.canWork && <th className="w-check"><input type="checkbox" checked={allSel} onChange={() => setSelected(allSel ? new Set() : new Set(items.map((i) => i.id)))} /></th>}
-                      <th>ID</th><th>Case</th><th className="hide-sm">Assignee</th><th>Result</th><th className="hide-sm">Last run</th>
+                      {can.canWork && <th className="w-check"><input type="checkbox" checked={allSel} onChange={toggleAll} aria-label="Select all on this page" /></th>}
+                      <SortTh table={table} col="key">ID</SortTh>
+                      <SortTh table={table} col="title">Case</SortTh>
+                      <SortTh table={table} col="assignee" className="hide-sm">Assignee</SortTh>
+                      <SortTh table={table} col="result">Result</SortTh>
+                      <SortTh table={table} col="lastRun" className="hide-sm">Last run</SortTh>
                     </tr>
                   </thead>
                   <tbody>
-                    {items.map((i) => (
+                    {table.rows.map((i) => (
                       <tr key={i.id} className={`click ${selected.has(i.id) ? 'sel' : ''} ${i.id === itemId ? 'current' : ''}`} onClick={() => setParam('item', i.id)}
                           onMouseEnter={() => prefetch(`/api/run-items/${i.id}`)}>
                         {can.canWork && (
@@ -227,6 +242,7 @@ export default function Run() {
                     ))}
                   </tbody>
                 </table>
+                <Pager table={table} />
               </div>
             ) : (
               <Empty icon="✓" title={scope === 'mine' && !q && !resultF ? 'Nothing assigned to you in this run' : 'No cases match'}>
@@ -238,6 +254,7 @@ export default function Run() {
           {selected.size > 0 && can.canWork && (
             <div className="bulkbar">
               <b>{selected.size} selected</b>
+              {items.some((i) => !selected.has(i.id)) && <button className="btn btn-sm btn-ghost" onClick={() => setSelected((s) => new Set([...s, ...items.map((i) => i.id)]))}>Select all {items.length}</button>}
               <select value="" onChange={async (e) => {
                 const v = e.target.value
                 if (!v) return
@@ -265,7 +282,7 @@ export default function Run() {
       )}
 
       {itemId && (
-        <Execute key={itemId} itemId={itemId} canWork={can.canWork} order={items.length && items.some((i) => i.id === itemId) ? items : data.items}
+        <Execute key={itemId} itemId={itemId} canWork={can.canWork} order={items.length && items.some((i) => i.id === itemId) ? table.sorted : data.items}
                  onNavigate={(id) => setParam('item', id)} onClose={() => setParam('item', null)} onSaved={syncSoon} onFinished={finish}
                  onPatch={(id, change) => setData((d) => {
                    const items = d.items.map((i) => (i.id === id ? { ...i, ...change, executedBy: { id: user.id, name: user.name }, executedAt: new Date().toISOString() } : i))

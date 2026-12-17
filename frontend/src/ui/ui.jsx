@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { PRIORITY_LABELS, RESULT_LABELS, RUN_STATUS_LABELS, pct } from '../api.js'
+import { sortRows } from '../sort.js'
 
 /* ---------- toasts ---------- */
 
@@ -245,6 +246,50 @@ export function TagInput({ value, onChange, suggestions = [], placeholder = 'Add
         </div>
       )}
     </div>
+  )
+}
+
+const PAGE_SIZE = 50
+
+/**
+ * Sorting and paging for a table. `columns` maps a column name to the value it sorts by.
+ * `sorted` is every row in order; `rows` is the current page. Until a header is clicked, rows keep their given order.
+ */
+export function useTable(all, columns) {
+  const [sort, setSort] = useState({ col: null, dir: 1 })
+  const [wanted, setPage] = useState(0)
+  const sorted = sort.col ? sortRows(all, columns[sort.col], sort.dir) : all
+  // The list can shrink (delete, archive) while its last page is open.
+  const page = Math.min(wanted, Math.max(0, Math.ceil(all.length / PAGE_SIZE) - 1))
+  // Each click: ascending, descending, back to the original order.
+  const sortBy = (col) => {
+    setSort(sort.col !== col ? { col, dir: 1 } : sort.dir === 1 ? { col, dir: -1 } : { col: null, dir: 1 })
+    setPage(0)
+  }
+  return { sorted, rows: sorted.slice(page * PAGE_SIZE, (page + 1) * PAGE_SIZE), sort, sortBy, page, setPage }
+}
+
+export function SortTh({ table, col, className, children }) {
+  const dir = table.sort.col === col ? table.sort.dir : 0
+  return (
+    <th className={className} aria-sort={dir ? (dir > 0 ? 'ascending' : 'descending') : undefined}>
+      <button type="button" className={`th-sort ${dir ? 'on' : ''}`} onClick={() => table.sortBy(col)}>
+        {children}<span aria-hidden="true">{dir ? (dir > 0 ? '↑' : '↓') : '↕'}</span>
+      </button>
+    </th>
+  )
+}
+
+export function Pager({ table }) {
+  const { page, setPage, sorted: { length: total } } = table
+  if (total <= PAGE_SIZE) return null
+  const go = (e, p) => { setPage(p); e.currentTarget.closest('.card').scrollIntoView() }
+  return (
+    <nav className="pager" aria-label="Pages">
+      <span className="muted small" role="status">{page * PAGE_SIZE + 1}–{Math.min(total, (page + 1) * PAGE_SIZE)} of {total}</span>
+      <button className="btn btn-sm btn-ghost" disabled={page === 0} onClick={(e) => go(e, page - 1)}>← Previous</button>
+      <button className="btn btn-sm btn-ghost" disabled={(page + 1) * PAGE_SIZE >= total} onClick={(e) => go(e, page + 1)}>Next →</button>
+    </nav>
   )
 }
 

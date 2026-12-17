@@ -2,8 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { api, prefetch, refresh, useApi, CASE_TYPES, PRIORITIES, PRIORITY_LABELS, envText, fmtDate, fmtDateTime } from '../api.js'
 import {
-  Avatar, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ResultPill, Segmented, Skeleton, Spinner, TagChip, TagInput,
-  useConfirm, useToast,
+  Avatar, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, Pager, PriorityTag, ResultPill, Segmented, Skeleton, SortTh, Spinner, TagChip, TagInput,
+  useConfirm, useTable, useToast,
 } from '../ui/ui.jsx'
 import { ImportCases } from './ImportCsv.jsx'
 
@@ -70,7 +70,16 @@ export default function CasesTab({ project, onChange }) {
     && (!prio || c.priority === prio)
     && (!q || `${c.key} ${c.title}`.toLowerCase().includes(q.toLowerCase()))), [casesApi.data, status, inModules, tag, prio, q])
 
-  useEffect(() => { setSelected(new Set()) }, [moduleId, tag, status, prio, q])
+  const table = useTable(list, {
+    key: (c) => c.key,
+    title: (c) => c.title,
+    module: (c) => modulePath(byId, c.moduleId) || null,
+    priority: (c) => PRIORITIES.indexOf(c.priority),
+    updated: (c) => new Date(c.updatedAt),
+  })
+  const { setPage } = table
+
+  useEffect(() => { setSelected(new Set()); setPage(0) }, [moduleId, tag, status, prio, q, setPage])
   // Cases archived or deleted elsewhere (e.g. from the drawer) must drop out of the bulk selection.
   useEffect(() => {
     setSelected((s) => {
@@ -83,8 +92,9 @@ export default function CasesTab({ project, onChange }) {
   const reloadAll = () => { mods.reload(); casesApi.reload(); tagsApi.reload(); onChange?.(); refresh('/api/projects') }
   const readOnly = project.archived
 
-  const allSelected = list.length > 0 && list.every((c) => selected.has(c.id))
-  const toggleAll = () => setSelected(allSelected ? new Set() : new Set(list.map((c) => c.id)))
+  // The header checkbox covers the page on screen; the bulk bar offers the rest.
+  const allSelected = table.rows.every((c) => selected.has(c.id))
+  const toggleAll = () => setSelected((s) => { const n = new Set(s); table.rows.forEach((c) => (allSelected ? n.delete(c.id) : n.add(c.id))); return n })
   const toggle = (id) => setSelected((s) => { const n = new Set(s); n.has(id) ? n.delete(id) : n.add(id); return n })
 
   const bulk = async (body, msg) => {
@@ -140,12 +150,16 @@ export default function CasesTab({ project, onChange }) {
               <table className="table">
                 <thead>
                   <tr>
-                    {!readOnly && <th className="w-check"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all" /></th>}
-                    <th>ID</th><th>Title</th><th className="hide-sm">Module</th><th>Priority</th><th className="hide-sm">Updated</th>
+                    {!readOnly && <th className="w-check"><input type="checkbox" checked={allSelected} onChange={toggleAll} aria-label="Select all on this page" /></th>}
+                    <SortTh table={table} col="key">ID</SortTh>
+                    <SortTh table={table} col="title">Title</SortTh>
+                    <SortTh table={table} col="module" className="hide-sm">Module</SortTh>
+                    <SortTh table={table} col="priority">Priority</SortTh>
+                    <SortTh table={table} col="updated" className="hide-sm">Updated</SortTh>
                   </tr>
                 </thead>
                 <tbody>
-                  {list.map((c) => (
+                  {table.rows.map((c) => (
                     <tr key={c.id} className={`click ${selected.has(c.id) ? 'sel' : ''} ${String(c.id) === openCase ? 'current' : ''}`} onClick={() => setParam('case', c.id)}
                         onMouseEnter={() => prefetch(`/api/cases/${c.id}`)}>
                       {!readOnly && <td className="w-check" onClick={(e) => e.stopPropagation()}><input type="checkbox" checked={selected.has(c.id)} onChange={() => toggle(c.id)} aria-label={`Select ${c.key}`} /></td>}
@@ -161,6 +175,7 @@ export default function CasesTab({ project, onChange }) {
                   ))}
                 </tbody>
               </table>
+              <Pager table={table} />
             </div>
           ) : (
             <Empty icon="✎" title={q || tag || prio ? 'No matching cases' : status === 'ARCHIVED' ? 'No archived cases' : 'No test cases here yet'}
@@ -171,6 +186,7 @@ export default function CasesTab({ project, onChange }) {
         {selected.size > 0 && !readOnly && (
           <div className="bulkbar">
             <b>{selected.size} selected</b>
+            {selected.size < list.length && <button className="btn btn-sm btn-ghost" onClick={() => setSelected(new Set(list.map((c) => c.id)))}>Select all {list.length}</button>}
             <button className="btn btn-sm btn-ghost" onClick={() => setTagModal('add')}>+ Tag</button>
             <button className="btn btn-sm btn-ghost" onClick={() => setTagModal('remove')}>− Tag</button>
             <select value="" onChange={(e) => e.target.value && bulk({ priority: e.target.value }, `Priority set to ${PRIORITY_LABELS[e.target.value]}`)}>

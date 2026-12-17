@@ -249,7 +249,7 @@ export function TagInput({ value, onChange, suggestions = [], placeholder = 'Add
   )
 }
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 20
 
 /**
  * Sorting and paging for a table. `columns` maps a column name to the value it sorts by.

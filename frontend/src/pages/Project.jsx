@@ -3,12 +3,11 @@ import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-rout
 import { api, prefetch, refresh, setCached, useApi, fmtDate, ROLE_LABELS, PROJECT_ROLE_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
-  Avatar, AvatarStack, Empty, ErrorBox, Field, Icon, Menu, Modal, ProgressBar, RunKind, RunStatus, Segmented, Skeleton,
+  Avatar, AvatarStack, Empty, ErrorBox, Field, Icon, Menu, Modal, ProgressBar, RunStatus, Segmented, Skeleton,
   useConfirm, useToast,
 } from '../ui/ui.jsx'
 import { ImportRuns } from './ImportCsv.jsx'
 import CasesTab from './CasesTab.jsx'
-import { ProjectDefects } from './Defects.jsx'
 
 export default function Project() {
   const { pid } = useParams()
@@ -18,16 +17,13 @@ export default function Project() {
   // Warm the other tabs in the background so switching between them is instant.
   useEffect(() => {
     if (!project) return undefined
-    const t = setTimeout(() => ['runs', 'tags', 'members', 'modules', 'cases?status=ALL', 'defects'].forEach((x) => prefetch(`/api/projects/${pid}/${x}`)), 300)
+    const t = setTimeout(() => ['runs', 'tags', 'members', 'modules', 'cases?status=ALL'].forEach((x) => prefetch(`/api/projects/${pid}/${x}`)), 300)
     return () => clearTimeout(t)
   }, [pid, project])
 
   if (error) return <ErrorBox error={error} onRetry={reload} />
   if (!project) return <div className="card"><Skeleton rows={6} /></div>
   const isPM = project.myRole === 'TEST_MANAGER'
-  const isDev = project.myRole === 'DEVELOPER'
-  // Developers read cases and runs; the case and run tabs treat that like a read-only project.
-  const view = isDev ? { ...project, archived: true } : project
 
   return (
     <>
@@ -45,15 +41,13 @@ export default function Project() {
       <nav className="tabs">
         <NavLink to={`/projects/${pid}`} end><Icon name="list" size={15} />Test cases<span className="tab-count">{project.caseCount}</span></NavLink>
         <NavLink to={`/projects/${pid}/runs`}><Icon name="play" size={14} />Runs<span className="tab-count">{project.activeRuns}</span></NavLink>
-        <NavLink to={`/projects/${pid}/defects`}><Icon name="bug" size={15} />Defects{project.openDefects > 0 && <span className="tab-count">{project.openDefects}</span>}</NavLink>
         <NavLink to={`/projects/${pid}/tags`}><Icon name="tag" size={15} />Tags</NavLink>
         <NavLink to={`/projects/${pid}/members`}><Icon name="users" size={15} />Members</NavLink>
         {isPM && <NavLink to={`/projects/${pid}/settings`}>Settings</NavLink>}
       </nav>
       <Routes>
-        <Route index element={<CasesTab project={view} onChange={reload} />} />
-        <Route path="runs" element={<RunsTab project={view} />} />
-        <Route path="defects" element={<ProjectDefects project={project} />} />
+        <Route index element={<CasesTab project={project} onChange={reload} />} />
+        <Route path="runs" element={<RunsTab project={project} />} />
         <Route path="tags" element={<TagsTab project={project} />} />
         <Route path="members" element={<MembersTab project={project} />} />
         {isPM && <Route path="settings" element={<SettingsTab project={project} />} />}
@@ -68,25 +62,18 @@ export default function Project() {
 function RunsTab({ project }) {
   const { data, error, loading, reload } = useApi(`/api/projects/${project.id}/runs`)
   const [show, setShow] = useState('open')
-  const [kind, setKind] = useState('')
   const [importing, setImporting] = useState(false)
-  const byKind = (data || []).filter((r) => !kind || r.kind === kind)
-  const list = byKind.filter((r) => (show === 'open' ? r.status !== 'COMPLETED' : show === 'done' ? r.status === 'COMPLETED' : true))
-  const openCount = byKind.filter((r) => r.status !== 'COMPLETED').length
-  const retests = (data || []).filter((r) => r.kind === 'RETEST').length
+  const all = data || []
+  const list = all.filter((r) => (show === 'open' ? r.status !== 'COMPLETED' : show === 'done' ? r.status === 'COMPLETED' : true))
+  const openCount = all.filter((r) => r.status !== 'COMPLETED').length
 
   return (
     <section className="card">
       <div className="toolbar">
         <Segmented value={show} onChange={setShow} options={[
           { value: 'open', label: `Active ${openCount}` },
-          { value: 'done', label: `Completed ${byKind.length - openCount}` },
+          { value: 'done', label: `Completed ${all.length - openCount}` },
           { value: 'all', label: 'All' },
-        ]} />
-        <Segmented value={kind} onChange={setKind} options={[
-          { value: '', label: 'All runs' },
-          { value: 'ROUTINE', label: 'Routine' },
-          { value: 'RETEST', label: `Retest ${retests}` },
         ]} />
         <span className="grow" />
         {!project.archived && <button className="btn btn-sm btn-ghost" onClick={() => setImporting(true)}>Import past runs</button>}
@@ -96,11 +83,10 @@ function RunsTab({ project }) {
       <ErrorBox error={error} onRetry={reload} />
       {loading ? <Skeleton rows={5} /> : list.length ? (
         list.map((r) => (
-          <Link key={r.id} to={`/runs/${r.id}`} className={`run-card ${r.kind === 'RETEST' ? 'retest' : ''}`} onMouseEnter={() => prefetch(`/api/runs/${r.id}`)}>
+          <Link key={r.id} to={`/runs/${r.id}`} className="run-card" onMouseEnter={() => prefetch(`/api/runs/${r.id}`)}>
             <div className="run-card-top">
               <div style={{ minWidth: 0 }}>
-                <div className="row" style={{ gap: 8 }}><b>{r.name}</b><RunKind k={r.kind} /></div>
-                {r.parentName && <div className="small" style={{ color: '#8a3ffc' }}>Sub-run of {r.parentName}</div>}
+                <b>{r.name}</b>
                 <div className="muted small">
                   {r.build && <>Build {r.build} · </>}by {r.createdBy?.name} · {fmtDate(r.createdAt)}
                   {r.dueDate && <> · due {fmtDate(r.dueDate)}</>}
@@ -186,8 +172,8 @@ function MembersTab({ project }) {
       {loading ? <Skeleton /> : (
         <div className="list">
           {data?.map((m) => {
-            // Super Admins manage every project and developers are always developers, so neither role can change here.
-            const fixed = m.globalRole === 'SUPER_ADMIN' || m.role === 'DEVELOPER'
+            // Super Admins manage every project, so their role can't change here.
+            const fixed = m.globalRole === 'SUPER_ADMIN'
             return (
               <div key={m.userId} className="list-item">
                 <Avatar name={m.name} size={34} />
@@ -200,8 +186,8 @@ function MembersTab({ project }) {
                   <Segmented size="sm" value={m.role} disabled={m.userId === user.id && !isAdmin} onChange={(r) => changeRole(m, r)} options={[
                     { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' },
                   ]} />
-                ) : <span className={`badge-role ${m.role === 'DEVELOPER' ? 'dev' : m.role === 'TEST_MANAGER' || fixed ? 'mgr' : ''}`}>{m.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : ROLE_LABELS[m.role]}</span>}
-                {isPM && !project.archived && m.userId !== user.id && m.globalRole !== 'SUPER_ADMIN' && (m.role !== 'DEVELOPER' || isAdmin)
+                ) : <span className={`badge-role ${m.role === 'TEST_MANAGER' || fixed ? 'mgr' : ''}`}>{m.globalRole === 'SUPER_ADMIN' ? 'Super Admin' : ROLE_LABELS[m.role]}</span>}
+                {isPM && !project.archived && m.userId !== user.id && !fixed
                   ? <Menu items={[{ label: 'Remove from project', danger: true, onClick: () => remove(m) }]} />
                   : isPM && <span style={{ width: 30 }} />}
               </div>
@@ -229,7 +215,7 @@ function AddMembers({ project, current, onClose, onDone }) {
   const toggle = (u) => setPicked((p) => {
     const n = { ...p }
     if (n[u.id]) delete n[u.id]
-    else n[u.id] = u.role === 'DEVELOPER' ? 'DEVELOPER' : u.role === 'TEST_MANAGER' ? 'TEST_MANAGER' : 'TESTER'
+    else n[u.id] = u.role === 'TEST_MANAGER' ? 'TEST_MANAGER' : 'TESTER'
     return n
   })
 
@@ -266,9 +252,7 @@ function AddMembers({ project, current, onClose, onDone }) {
               <input type="checkbox" readOnly checked={!!picked[u.id]} />
               <Avatar name={u.name} size={30} />
               <div className="grow" style={{ minWidth: 0 }}><b>{u.name}</b><div className="muted small">{u.email}</div></div>
-              {!picked[u.id] && u.role === 'DEVELOPER' && <span className="badge-role dev">Developer</span>}
-              {picked[u.id] && u.role === 'DEVELOPER' && <span className="badge-role dev">Developer</span>}
-              {picked[u.id] && u.role !== 'DEVELOPER' && (
+              {picked[u.id] && (
                 <span onClick={(e) => e.stopPropagation()}>
                   <Segmented size="sm" value={picked[u.id]} onChange={(r) => setPicked({ ...picked, [u.id]: r })} options={[
                     { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' },
@@ -287,7 +271,6 @@ function AddMembers({ project, current, onClose, onDone }) {
 /** Add someone by email; creates their account first if they don't have one yet. */
 function InviteMember({ project, onBack, onClose, onDone }) {
   const toast = useToast()
-  const { isAdmin } = useAuth()
   const [f, setF] = useState({ email: '', name: '', password: '', role: 'TESTER' })
   const [err, setErr] = useState(null)
   const [busy, setBusy] = useState(false)
@@ -319,7 +302,7 @@ function InviteMember({ project, onBack, onClose, onDone }) {
           <input type="text" autoComplete="off" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
         </Field>
         <Field label="Role in this project">
-          <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={[{ value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' }, ...(isAdmin ? [{ value: 'DEVELOPER', label: 'Developer' }] : [])]} />
+          <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={[{ value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Manager' }]} />
         </Field>
         {err && <div className="error-box">{err}</div>}
       </form>

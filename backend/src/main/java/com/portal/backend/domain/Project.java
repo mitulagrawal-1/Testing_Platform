@@ -5,7 +5,7 @@ import jakarta.persistence.*;
 import java.time.Instant;
 
 @Entity
-@org.hibernate.annotations.DynamicUpdate // a rename never writes back stale case/defect counters
+@org.hibernate.annotations.DynamicUpdate // a rename never writes back a stale case counter
 @Table(name = "projects")
 public class Project {
 
@@ -44,15 +44,6 @@ public class Project {
         this.name = name;
         this.description = description;
         this.createdBy = createdBy;
-    }
-
-    /** Null on rows created before defects existed. */
-    @Column(name = "defect_seq")
-    private Integer defectSeq;
-
-    public int nextDefectNumber() {
-        defectSeq = (defectSeq == null ? 0 : defectSeq) + 1;
-        return defectSeq;
     }
 
     public int nextCaseNumber() {

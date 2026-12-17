@@ -62,7 +62,7 @@ export default function Users() {
 }
 
 const ROLE_OPTIONS = [
-  { value: 'TESTER', label: 'Tester' }, { value: 'DEVELOPER', label: 'Developer' }, { value: 'TEST_MANAGER', label: 'Test Manager' }, { value: 'SUPER_ADMIN', label: 'Super Admin' },
+  { value: 'TESTER', label: 'Tester' }, { value: 'TEST_MANAGER', label: 'Test Manager' }, { value: 'SUPER_ADMIN', label: 'Super Admin' },
 ]
 
 function NewUser({ onClose, onDone }) {

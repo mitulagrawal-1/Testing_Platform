@@ -71,17 +71,6 @@ public class TestRunItem {
     public Long getExecutedBy() { return executedBy; }
     public Instant getExecutedAt() { return executedAt; }
 
-    /** Puts the case back in the queue for another attempt (past attempts stay in the history). */
-    public void resetForRetest(Long assignee, int version) {
-        this.result = Enums.Result.UNTESTED;
-        this.comment = null;
-        this.bugLink = null;
-        this.os = null;
-        this.browser = null;
-        this.assigneeId = assignee;
-        this.caseVersion = version;
-    }
-
     /** For results nobody tested on a particular OS or browser (skips, sample data). */
     public void record(Enums.Result result, String comment, String bugLink, Long by) {
         record(result, comment, bugLink, null, null, by, Instant.now());

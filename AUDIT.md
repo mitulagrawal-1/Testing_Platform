@@ -1,5 +1,7 @@
 # Audit and cleanup: 8 Dec 2026
 
+> Historical record. Defects, retest sub-runs, notifications and the Developer role were removed on 17 Dec 2026.
+
 The workflow stays the same: run → fail → defect → fix → retest. These changes fix how it behaves at the edges, close permission holes, and cut UI clutter.
 
 ## The two reported problems

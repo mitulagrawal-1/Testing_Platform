@@ -63,8 +63,6 @@ public final class Repos {
         List<TestRun> findByProjectIdOrderByCreatedAtDesc(Long projectId);
         List<TestRun> findByIdIn(Collection<Long> ids);
         List<TestRun> findByProjectIdIn(Collection<Long> projectIds);
-        List<TestRun> findByParentRunIdOrderByCreatedAtDesc(Long parentRunId);
-        List<TestRun> findByParentRunIdAndKindOrderByCreatedAtDesc(Long parentRunId, Enums.RunKind kind);
     }
 
     public interface TestRunMemberRepo extends JpaRepository<TestRunMember, Long> {
@@ -83,33 +81,6 @@ public final class Repos {
         List<TestRunItem> findByTestCaseIdIn(Collection<Long> testCaseIds);
         List<TestRunItem> findByAssigneeIdAndRunIdIn(Long assigneeId, Collection<Long> runIds);
         void deleteByRunId(Long runId);
-        Optional<TestRunItem> findByRunIdAndTestCaseId(Long runId, Long testCaseId);
-    }
-
-    public interface DefectRepo extends JpaRepository<Defect, Long> {
-        List<Defect> findByProjectIdOrderByCreatedAtDesc(Long projectId);
-        List<Defect> findByRetestItemId(Long retestItemId);
-        List<Defect> findByProjectIdAndAssigneeId(Long projectId, Long assigneeId);
-        List<Defect> findByProjectIdInAndAssigneeIdIsNullAndStatusNot(Collection<Long> projectIds, Enums.DefectStatus status);
-        List<Defect> findByRetestItemIdIn(Collection<Long> retestItemIds);
-        List<Defect> findByRunItemIdInOrRetestItemIdIn(Collection<Long> runItemIds, Collection<Long> retestItemIds);
-        boolean existsByRunIdOrRetestRunId(Long runId, Long retestRunId);
-
-        @Query("select d from Defect d where d.assigneeId = :uid or d.reportedBy = :uid order by d.updatedAt desc")
-        List<Defect> mine(@Param("uid") Long userId);
-
-        @Query("select d.projectId, count(d) from Defect d where d.projectId in :ids and d.status <> com.portal.backend.domain.Enums.DefectStatus.CLOSED group by d.projectId")
-        List<Object[]> openPerProject(@Param("ids") Collection<Long> ids);
-    }
-
-    public interface DefectEventRepo extends JpaRepository<DefectEvent, Long> {
-        List<DefectEvent> findByDefectIdOrderByCreatedAtAsc(Long defectId);
-    }
-
-    public interface NotificationRepo extends JpaRepository<Notification, Long> {
-        List<Notification> findTop40ByUserIdOrderByCreatedAtDesc(Long userId);
-        long countByUserIdAndReadFalse(Long userId);
-        List<Notification> findByUserIdAndReadFalse(Long userId);
     }
 
     public interface AttachmentRepo extends JpaRepository<Attachment, Long> {

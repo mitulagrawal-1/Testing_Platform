@@ -34,20 +34,15 @@ public class RunController {
     private final TestRunMemberRepo team;
     private final TestRunItemRepo items;
     private final TestRunItemHistoryRepo history;
-    private final DefectRepo defects;
-    private final DefectController defectFlow;
     private final AttachmentRepo attachments;
     private final com.portal.backend.auth.AppUserRepository users;
 
     public RunController(Access access, ProjectRepo projects, ProjectMemberRepo projectMembers, ModuleRepo modules,
                          TestCaseRepo cases, TestCaseVersionRepo versions, TestRunRepo runs, TestRunMemberRepo team,
-                         TestRunItemRepo items, TestRunItemHistoryRepo history, DefectRepo defects,
-                         DefectController defectFlow, AttachmentRepo attachments,
+                         TestRunItemRepo items, TestRunItemHistoryRepo history, AttachmentRepo attachments,
                          com.portal.backend.auth.AppUserRepository users) {
         this.attachments = attachments;
         this.users = users;
-        this.defects = defects;
-        this.defectFlow = defectFlow;
         this.access = access;
         this.projects = projects;
         this.projectMembers = projectMembers;
@@ -170,7 +165,6 @@ public class RunController {
         TestRun r = access.run(me, id);
         if (!access.isManager(me, r.getProjectId())) throw Access.forbidden("Only a Test Manager can delete runs");
         access.writableProject(me, r.getProjectId());
-        if (defects.existsByRunIdOrRetestRunId(id, id)) throw Access.conflict("Defects were logged in this run, so it can't be deleted. Complete it instead");
         List<Long> itemIds = items.findByRunId(id).stream().map(TestRunItem::getId).toList();
         if (!itemIds.isEmpty()) {
             attachments.deleteByItemIdIn(itemIds);
@@ -187,7 +181,6 @@ public class RunController {
                                         @Valid @RequestBody Ids body) {
         TestRun r = openRun(me, id);
         requireCreatorOrManager(me, r);
-        if (r.getKind() == RunKind.RETEST) throw Access.bad("Retest runs only hold cases whose defects were fixed");
         Set<Long> already = items.findByRunId(id).stream().map(TestRunItem::getTestCaseId).collect(Collectors.toSet());
         for (TestCase c : activeCasesOf(r.getProjectId(), body.ids())) {
             if (!already.contains(c.getId())) items.save(new TestRunItem(id, c.getId(), c.getVersion()));
@@ -205,9 +198,6 @@ public class RunController {
         for (TestRunItem i : items.findByRunId(id)) {
             if (!ids.contains(i.getId())) continue;
             if (i.getExecutedAt() != null) throw Access.conflict("Cases that already have a result can't be removed");
-            if (defects.findByRetestItemId(i.getId()).stream().anyMatch(d -> d.getStatus() == DefectStatus.FIXED)) {
-                throw Access.conflict("A fixed defect is waiting for this retest. Close or reopen the defect instead");
-            }
             items.delete(i);
         }
         return detail(me, r);
@@ -293,10 +283,6 @@ public class RunController {
             attachments.save(new Attachment(i.getId(), h.getId(), name, type, decoded.get(k), me.getId()));
         }
         if (r.getStatus() == RunStatus.NOT_STARTED) r.setStatus(RunStatus.IN_PROGRESS);
-        if (r.getKind() == RunKind.RETEST) {
-            defectFlow.onRetestResult(i, body.result(), comment, me);
-            defectFlow.settleRetestRun(r);
-        }
         return itemDetail(me, i);
     }
 
@@ -435,7 +421,6 @@ public class RunController {
                     m.put("priority", c.getPriority());
                     m.put("result", i.getResult());
                     m.put("dueDate", r.getDueDate());
-                    m.put("runKind", r.getKind());
                     return m;
                 })
                 .toList();
@@ -467,10 +452,9 @@ public class RunController {
 
     private void setTeam(TestRun r, List<Long> userIds) {
         Set<Long> allowed = projectMembers.findByProjectId(r.getProjectId()).stream()
-                .filter(m -> m.getRole() != com.portal.backend.auth.Role.DEVELOPER)
                 .map(ProjectMember::getUserId).collect(Collectors.toSet());
         Set<Long> wanted = new LinkedHashSet<>(userIds);
-        for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only testers and managers on the project can be on a run's team");
+        for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only people on the project can be on a run's team");
         team.deleteByRunId(r.getId());
         team.flush();
         wanted.forEach(u -> team.save(new TestRunMember(r.getId(), u)));
@@ -544,9 +528,6 @@ public class RunController {
         Map<Long, Dto.UserRef> refs = access.userRefs(userIds);
         Map<Long, Project> projById = projects.findAllById(list.stream().map(TestRun::getProjectId).collect(Collectors.toSet()))
                 .stream().collect(Collectors.toMap(Project::getId, Function.identity()));
-        Set<Long> parentIds = list.stream().map(TestRun::getParentRunId).filter(Objects::nonNull).collect(Collectors.toSet());
-        Map<Long, String> parentNames = parentIds.isEmpty() ? Map.of() : runs.findAllById(parentIds).stream()
-                .collect(Collectors.toMap(TestRun::getId, TestRun::getName));
 
         return list.stream().map(r -> {
             List<TestRunItem> its = itemsByRun.getOrDefault(r.getId(), List.of());
@@ -555,8 +536,7 @@ public class RunController {
                     r.getDueDate(), r.getStatus(), refs.get(r.getCreatedBy()), r.getCreatedAt(), r.getClosedAt(),
                     Dto.Counts.of(its),
                     Dto.Counts.of(its.stream().filter(i -> me.getId().equals(i.getAssigneeId())).toList()),
-                    teamByRun.getOrDefault(r.getId(), List.of()).stream().map(refs::get).filter(Objects::nonNull).toList(),
-                    r.getKind(), r.getParentRunId(), r.getParentRunId() == null ? null : parentNames.get(r.getParentRunId()));
+                    teamByRun.getOrDefault(r.getId(), List.of()).stream().map(refs::get).filter(Objects::nonNull).toList());
         }).toList();
     }
 
@@ -609,7 +589,6 @@ public class RunController {
         boolean manager = access.isManager(me, p.getId());
         boolean creator = me.getId().equals(r.getCreatedBy());
         boolean completed = r.getStatus() == RunStatus.COMPLETED;
-        boolean dev = access.isDeveloper(me, p.getId());
 
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("run", summaries(me, List.of(r)).get(0));
@@ -617,9 +596,7 @@ public class RunController {
         out.put("items", views);
         out.put("byModule", moduleBreakdown);
         out.put("byPerson", personBreakdown);
-        out.put("retests", summaries(me, runs.findByParentRunIdOrderByCreatedAtDesc(r.getId())));
-        out.put("defects", defectFlow.forItems(its.stream().map(TestRunItem::getId).toList()));
-        boolean ro = p.isArchived() || dev; // archived projects are read-only, and developers only read runs
+        boolean ro = p.isArchived(); // archived projects are read-only
         out.put("permissions", Map.of(
                 "canEdit", !ro && !completed && (creator || manager),
                 "canClose", !ro && !completed && (creator || manager),
@@ -627,7 +604,6 @@ public class RunController {
                 "canDelete", !ro && manager,
                 "canWork", !ro && !completed));
         out.put("archived", p.isArchived());
-        out.put("readOnlyReason", p.isArchived() ? "archived" : dev ? "developer" : null);
         return out;
     }
 
@@ -666,11 +642,7 @@ public class RunController {
         out.put("runId", r.getId());
         out.put("runName", r.getName());
         out.put("runStatus", r.getStatus());
-        out.put("runKind", r.getKind());
         out.put("projectId", p.getId());
-        out.put("defects", defectFlow.forItems(List.of(i.getId())));
-        out.put("canLogDefect", !p.isArchived() && !access.isDeveloper(me, p.getId()) && i.getResult() == Result.FAILED
-                && r.getStatus() != RunStatus.COMPLETED && !defectFlow.hasActiveDefect(i.getId()));
         out.put("assignee", refs.get(i.getAssigneeId()));
         out.put("result", i.getResult());
         out.put("comment", i.getComment());

@@ -3,11 +3,10 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { api, prefetch, refresh, useApi, BROWSER_OPTIONS, OS_OPTIONS, envText, fmtDate, fmtDateTime, pct, RESULTS, RESULT_KEYS, RESULT_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
 import {
-  Avatar, AvatarStack, DefectPill, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ProgressBar, ResultPill, Ring,
-  RunKind, RunStatus, Segmented, Skeleton, Spinner, TagChip, useConfirm, useToast,
+  Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, PriorityTag, ProgressBar, ResultPill, Ring,
+  RunStatus, Segmented, Skeleton, Spinner, TagChip, useConfirm, useToast,
 } from '../ui/ui.jsx'
 import { StepsView } from './CasesTab.jsx'
-import { DefectChips, LogDefect } from './Defects.jsx'
 
 export default function Run() {
   const { rid } = useParams()
@@ -75,8 +74,6 @@ export default function Run() {
 
   const { run, permissions: can } = data
   const mine = run.mine
-  const defectsByItem = {}
-  for (const d of data.defects || []) (defectsByItem[d.itemId] ||= []).push(d)
   const act = async (path, msg, opts = {}) => {
     try {
       setData(await api(path, { method: 'POST', ...opts }))
@@ -96,11 +93,10 @@ export default function Run() {
     setParam('item', firstOpen.id)
   }
   // The last case in the list was saved: close the drawer, and offer to close the run once every case has a result.
-  const finish = async (saved) => {
+  const finish = async () => {
     setParam('item', null)
-    if (saved?.runStatus === 'COMPLETED') { toast('Retest run complete. Every fix has a verdict'); reload(); return }
     const d = dataRef.current
-    if (!d || d.run.kind !== 'ROUTINE' || !d.permissions.canClose || d.items.some(isOpen)) return
+    if (!d || !d.permissions.canClose || d.items.some(isOpen)) return
     if (await confirm('Every case has a result', `Close "${d.run.name}" now? It becomes read-only; a Test Manager can reopen it.`, { ok: 'Close run' })) {
       act(`/api/runs/${rid}/close`, 'Run completed')
     }
@@ -127,13 +123,6 @@ export default function Run() {
   return (
     <>
       {data.archived && <div className="banner" style={{ marginBottom: 14 }}>This run belongs to an archived project, so it is read-only.</div>}
-      {data.readOnlyReason === 'developer' && <div className="dev-banner">You're viewing this run as a developer. Testers record results here; open a case to see its defects.</div>}
-      {run.kind === 'RETEST' && (
-        <div className="retest-banner">
-          <Icon name="retest" size={16} />
-          <span><b>Retest sub-run</b>{run.parentName && <> of <Link to={`/runs/${run.parentRunId}`}>{run.parentName}</Link></>}. These cases had defects that a developer has fixed. Passing a case closes its defect; failing it sends the defect back to the developer.</span>
-        </div>
-      )}
       <section className="card run-hero">
         <Ring value={run.counts.total ? done / run.counts.total : 0} size={92} stroke={9}
               color={run.counts.failed ? 'var(--bad)' : run.status === 'COMPLETED' ? 'var(--ok)' : 'var(--brand)'}
@@ -141,7 +130,7 @@ export default function Run() {
         <div className="run-hero-main">
           <div className="run-hero-top">
             <div style={{ minWidth: 0 }}>
-              <div className="row" style={{ marginBottom: 4, flexWrap: 'wrap' }}><h1>{run.name}</h1><RunKind k={run.kind} /><RunStatus s={run.status} /></div>
+              <div className="row" style={{ marginBottom: 4, flexWrap: 'wrap' }}><h1>{run.name}</h1><RunStatus s={run.status} /></div>
               <div className="run-meta">
                 <Link to={`/projects/${run.projectId}/runs`} className="pkey" style={{ background: 'var(--brand-soft)', color: 'var(--brand)' }}>{run.projectKey}</Link>
                 {run.build && <span>Build <b>{run.build}</b></span>}
@@ -180,21 +169,6 @@ export default function Run() {
           </div>
         </div>
       </section>
-
-      {data.retests?.length > 0 && (
-        <section className="card" style={{ marginBottom: 16 }}>
-          <div className="card-head"><h3>Retest sub-runs</h3><span className="muted small">created when developers fix defects from this run</span></div>
-          {data.retests.map((r) => (
-            <Link key={r.id} to={`/runs/${r.id}`} className="run-card retest" onMouseEnter={() => prefetch(`/api/runs/${r.id}`)}>
-              <div className="run-card-top">
-                <div style={{ minWidth: 0 }}><b>{r.name}</b><div className="muted small">{r.counts.total - r.counts.untested}/{r.counts.total} retested · {fmtDate(r.createdAt)}</div></div>
-                <RunStatus s={r.status} />
-              </div>
-              <ProgressBar counts={r.counts} />
-            </Link>
-          ))}
-        </section>
-      )}
 
       <nav className="tabs">
         <a href="#" className={tab === 'cases' ? 'active' : ''} onClick={(e) => { e.preventDefault(); setTab('cases') }}>Cases<span className="tab-count">{run.counts.total}</span></a>
@@ -244,7 +218,7 @@ export default function Run() {
                         <td className="case-key">{i.caseKey}</td>
                         <td>
                           <div className="case-title">{i.title}</div>
-                          <div className="case-meta"><span className="muted small">{i.moduleName}</span><PriorityTag p={i.priority} /><DefectChips defects={defectsByItem[i.id]} /></div>
+                          <div className="case-meta"><span className="muted small">{i.moduleName}</span><PriorityTag p={i.priority} /></div>
                         </td>
                         <td className="hide-sm">{i.assignee ? <span className="row"><Avatar name={i.assignee.name} size={22} />{i.assignee.name}</span> : <span className="muted">Unassigned</span>}</td>
                         <td><ResultPill r={i.result} /></td>
@@ -326,7 +300,7 @@ function countsOf(items) {
 
 function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch, onFinished }) {
   const toast = useToast()
-  const { data: item, error, setData } = useApi(`/api/run-items/${itemId}`)
+  const { data: item, error } = useApi(`/api/run-items/${itemId}`)
   const [result, setResult] = useState(null)
   const [comment, setComment] = useState('')
   const [bugLink, setBugLink] = useState('')
@@ -335,7 +309,6 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   const [shots, setShots] = useState([]) // [{ name, dataUrl }] screenshots for this result
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
-  const [logging, setLogging] = useState(false)
 
   useEffect(() => {
     if (!item) return
@@ -403,27 +376,14 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     if (moving) onNavigate(nextOpen.id)
     else setBusy(true)
     api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, os, browser, attachments: shots } })
-      .then((saved) => {
+      .then(() => {
         toast(`${key}: ${RESULT_LABELS[result]}`)
         // Nothing left to open in this list: close the drawer (and offer to close the run).
-        if (!moving) onFinished(saved)
+        if (!moving) onFinished()
       })
       .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
       .finally(() => { setBusy(false); onSaved() })
-  }, [result, needsComment, comment, bugLink, os, browser, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, setData, toast])
-
-  // Saves a Failed result here (without moving on) and opens the defect form.
-  const saveAndLog = async () => {
-    if (!comment.trim() && result === 'FAILED') { setErr('Say what failed'); return }
-    setErr(null)
-    setBusy(true)
-    rememberEnv()
-    onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
-    try {
-      setData(await api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, os, browser, attachments: shots } }))
-      setLogging(true)
-    } catch (e) { toast(e.message, 'error') } finally { setBusy(false); onSaved() }
-  }
+  }, [result, needsComment, comment, bugLink, os, browser, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, toast])
 
   // Keyboard: P F B S R pick a result, Enter saves and moves on, J/K step through cases.
   useEffect(() => {
@@ -455,40 +415,12 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
           <button className="btn btn-sm btn-ghost" disabled={!next} onClick={() => onNavigate(next.id)} title="Next case (J)">Next →</button>
         </div>
         {canWork && (
-          <div className="row">
-            {result === 'FAILED' && item.result !== 'FAILED' && !item.defects.some((d) => d.status !== 'CLOSED') && (
-              <button className="btn btn-ghost" disabled={busy} onClick={saveAndLog} title="Save the failure and log a defect for a developer"><Icon name="bug" size={14} /> Save & log defect</button>
-            )}
-            <button className="btn" disabled={busy || !result} onClick={() => save(true)} title="Enter">{busy ? 'Saving…' : nextOpen ? 'Save & next →' : 'Save & close'}</button>
-          </div>
+          <button className="btn" disabled={busy || !result} onClick={() => save(true)} title="Enter">{busy ? 'Saving…' : nextOpen ? 'Save & next →' : 'Save & close'}</button>
         )}
       </>
     }>
       <div className="stack">
         {c.version < c.currentVersion && <div className="banner">This run tests version {c.version}. The case has been edited since (now v{c.currentVersion}).</div>}
-        {item.runKind === 'RETEST' && item.defects.some((d) => d.status === 'FIXED') && (
-          <div className="retest-banner" style={{ marginBottom: 0 }}>
-            <Icon name="retest" size={16} />
-            <span>Retesting a fix. <b>Passed</b> closes the defect; <b>Failed</b> sends it back to the developer.</span>
-          </div>
-        )}
-        {(item.defects.length > 0 || item.canLogDefect) && (
-          <div className="defect-box">
-            <div className="row between">
-              <b className="row" style={{ gap: 6 }}><Icon name="bug" size={15} /> Defects</b>
-              {item.canLogDefect && <button className="btn btn-sm btn-danger" onClick={() => setLogging(true)}>Log defect</button>}
-            </div>
-            {item.defects.map((d) => (
-              <Link key={d.id} to={`/defects/${d.id}`} className="row" style={{ color: 'inherit', gap: 8 }}>
-                <span className="case-key">{d.key}</span>
-                <span className="grow" style={{ minWidth: 0 }}>{d.title}</span>
-                {d.assignee && <span className="muted small hide-sm">{d.assignee.name}</span>}
-                <DefectPill s={d.status} />
-              </Link>
-            ))}
-            {!item.defects.length && <span className="muted small">This case failed. Log a defect to send it to a developer; when they fix it, it comes back to you as a retest.</span>}
-          </div>
-        )}
         <div className="row row-wrap">
           <PriorityTag p={c.priority} />
           {c.type && <span className="chip">{c.type}</span>}
@@ -566,16 +498,6 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
           </div>
         )}
       </div>
-      {logging && (
-        <LogDefect item={item} onClose={() => setLogging(false)} onDone={(d) => {
-          setLogging(false)
-          setData({ ...item, defects: [...item.defects, { id: d.defect.id, key: d.defect.key, title: d.defect.title, status: d.defect.status, assignee: d.defect.assignee }] })
-          onSaved()
-          // The failure is recorded and handed to a developer: carry on with the next case.
-          if (nextOpen) onNavigate(nextOpen.id)
-          else onFinished(item)
-        }} />
-      )}
     </Drawer>
   )
 }
@@ -599,9 +521,7 @@ function Shot({ a }) {
 function AssignModal({ data, onClose, onDone }) {
   const toast = useToast()
   const { run, items } = data
-  const { data: allMembers } = useApi(`/api/projects/${run.projectId}/members`)
-  // Developers fix defects; they don't execute runs.
-  const members = useMemo(() => allMembers && allMembers.filter((m) => m.role !== 'DEVELOPER'), [allMembers])
+  const { data: members } = useApi(`/api/projects/${run.projectId}/members`)
   const [team, setTeam] = useState(run.team.map((p) => p.id))
   const [mode, setMode] = useState('even')
   const [one, setOne] = useState(run.team[0]?.id || null)

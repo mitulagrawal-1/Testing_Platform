@@ -41,15 +41,6 @@ public class TestRun {
     @Column(name = "closed_at")
     private Instant closedAt;
 
-    /** Null on rows created before run kinds existed; read as ROUTINE. */
-    @Enumerated(EnumType.STRING)
-    @Column(length = 16)
-    private Enums.RunKind kind;
-
-    /** For a RETEST run: the routine run whose failed cases it re-checks. */
-    @Column(name = "parent_run_id")
-    private Long parentRunId;
-
     protected TestRun() {
     }
 
@@ -76,8 +67,4 @@ public class TestRun {
     public void setCreatedAt(Instant createdAt) { this.createdAt = createdAt; }
     public Instant getClosedAt() { return closedAt; }
     public void setClosedAt(Instant closedAt) { this.closedAt = closedAt; }
-    public Enums.RunKind getKind() { return kind == null ? Enums.RunKind.ROUTINE : kind; }
-    public void setKind(Enums.RunKind kind) { this.kind = kind; }
-    public Long getParentRunId() { return parentRunId; }
-    public void setParentRunId(Long parentRunId) { this.parentRunId = parentRunId; }
 }

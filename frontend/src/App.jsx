@@ -12,8 +12,6 @@ import RunBuilder from './pages/RunBuilder.jsx'
 import Run from './pages/Run.jsx'
 import Users from './pages/Users.jsx'
 import Account from './pages/Account.jsx'
-import DefectsPage, { DefectDetail, needsMe } from './pages/Defects.jsx'
-import Bell from './Notifications.jsx'
 
 const AuthCtx = createContext(null)
 /** { user, isAdmin (Super Admin), isManager (can create projects), logout } */
@@ -69,7 +67,7 @@ export default function App() {
   }
 
   return (
-    <AuthCtx.Provider value={{ user, setUser, isAdmin: user.role === 'SUPER_ADMIN', isDeveloper: user.role === 'DEVELOPER', isManager: user.role === 'SUPER_ADMIN' || user.role === 'TEST_MANAGER', logout }}>
+    <AuthCtx.Provider value={{ user, setUser, isAdmin: user.role === 'SUPER_ADMIN', isManager: user.role === 'SUPER_ADMIN' || user.role === 'TEST_MANAGER', logout }}>
       <Shell>
         <Routes>
           <Route path="/" element={<Dashboard />} />
@@ -77,8 +75,6 @@ export default function App() {
           <Route path="/projects/:pid/runs/new" element={<RunBuilder />} />
           <Route path="/projects/:pid/*" element={<Project />} />
           <Route path="/runs/:rid" element={<Run />} />
-          <Route path="/defects" element={<DefectsPage />} />
-          <Route path="/defects/:id" element={<DefectDetail />} />
           <Route path="/users" element={user.role === 'SUPER_ADMIN' ? <Users /> : <Navigate to="/" />} />
           <Route path="/account" element={<Account />} />
           <Route path="*" element={<Navigate to="/" replace />} />
@@ -93,8 +89,6 @@ function Shell({ children }) {
   const navigate = useNavigate()
   const location = useLocation()
   const { data: projects, reload } = useApi('/api/projects')
-  const { data: myDefects } = useApi('/api/me/defects')
-  const defectTodo = (myDefects || []).filter((d) => needsMe(d, user)).length
   const [navOpen, setNavOpen] = useState(false)
   const [palette, setPalette] = useState(false)
   const [crumbs, setCrumbs] = useState([])
@@ -143,7 +137,6 @@ function Shell({ children }) {
           <nav className="side-nav">
             <NavLink to="/" end><span className="ni"><Icon name="home" /></span>Dashboard</NavLink>
             <NavLink to="/projects" end><span className="ni"><Icon name="grid" /></span>Projects</NavLink>
-            <NavLink to="/defects"><span className="ni"><Icon name="bug" /></span>Defects{defectTodo > 0 && <span className="count" title={`${defectTodo} need you`}>{defectTodo}</span>}</NavLink>
             {isAdmin && <NavLink to="/users"><span className="ni"><Icon name="users" /></span>People</NavLink>}
           </nav>
           <div className="side-section">
@@ -191,7 +184,6 @@ function Shell({ children }) {
             <button className="btn btn-ghost btn-sm" onClick={() => setPalette(true)} aria-label="Search">
               <Icon name="search" size={14} /><span className="hide-sm"> Jump to… <kbd>Ctrl K</kbd></span>
             </button>
-            <Bell />
           </header>
           <main className="content" key={pageKey}>{children}</main>
         </div>
@@ -229,11 +221,10 @@ function Palette({ projects, onClose }) {
     const go = (to) => () => navigate(to)
     out.push({ group: 'Go to', icon: 'home', label: 'Dashboard', run: go('/') })
     out.push({ group: 'Go to', icon: 'grid', label: 'Projects', run: go('/projects') })
-    out.push({ group: 'Go to', icon: 'bug', label: 'Defects', run: go('/defects') })
     if (isAdmin) out.push({ group: 'Go to', icon: 'users', label: 'People', run: go('/users') })
     out.push({ group: 'Go to', icon: 'user', label: 'Account & password', run: go('/account') })
     if (isManager) out.push({ group: 'Actions', icon: 'plus', label: 'New project', run: go('/projects?new=1') })
-    for (const p of projects.filter((x) => !x.archived && x.myRole !== 'DEVELOPER')) {
+    for (const p of projects.filter((x) => !x.archived)) {
       out.push({ group: 'Actions', icon: 'play', label: `New test run in ${p.name}`, sub: p.key, run: go(`/projects/${p.id}/runs/new`) })
       out.push({ group: 'Actions', icon: 'plus', label: `New test case in ${p.name}`, sub: p.key, run: go(`/projects/${p.id}?new=1`) })
     }

@@ -4,7 +4,7 @@ import { Ring } from '../ui/ui.jsx'
 
 const HERO_ROWS = [
   ['ACC-14', 'Sign in with valid email and password', 'RK', 'Passed'],
-  ['CHK-31', 'Apply an expired coupon at checkout', 'AS', 'Failed', 'DEF-12'],
+  ['CHK-31', 'Apply an expired coupon at checkout', 'AS', 'Failed'],
   ['CHK-33', 'Pay with a saved card', 'AS', 'Blocked'],
   ['CRT-07', 'Update quantity in the cart', 'MJ', 'Passed'],
   ['CRT-09', 'Remove the last item from the cart', 'RK', 'Untested'],
@@ -74,10 +74,10 @@ export default function Login({ onLogin }) {
             </div>
           </div>
           <div className="hero-app-table">
-            {HERO_ROWS.map(([key, title, who, res, defect]) => (
+            {HERO_ROWS.map(([key, title, who, res]) => (
               <div className="hero-app-row" key={key}>
                 <span className="case-key">{key}</span>
-                <span>{title}{defect && <span className="defect-chip">{defect}</span>}</span>
+                <span>{title}</span>
                 <span className="avatar">{who}</span>
                 <span className={`pill res-${res.toLowerCase()}`}>{res}</span>
               </div>

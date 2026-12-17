@@ -176,8 +176,7 @@ export default function RunBuilder() {
           <section className="card card-pad stack">
             <StepTitle n={4} done={team.length > 0}>Team <span className="muted small" style={{ fontWeight: 400 }}>optional, you can assign later</span></StepTitle>
             <div className="people-pick">
-              {/* Developers can't be on a run's team (the server rejects them). */}
-              {(members || []).filter((m) => m.role !== 'DEVELOPER').map((m) => (
+              {(members || []).map((m) => (
                 <button type="button" key={m.userId} className={`person ${team.includes(m.userId) ? 'on' : ''}`}
                         onClick={() => setTeam((t) => (t.includes(m.userId) ? t.filter((x) => x !== m.userId) : [...t, m.userId]))}>
                   <Avatar name={m.name} size={24} />{m.name}

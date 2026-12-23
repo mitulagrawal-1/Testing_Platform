@@ -94,7 +94,9 @@ public class ProjectController {
     @PutMapping("/{id}")
     public Dto.ProjectSummary update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                      @Valid @RequestBody UpdateProject body) {
-        Project p = access.managedProject(me, id);
+        // Anyone on the project may change its custom fields; everything else here is for managers.
+        boolean onlyFields = body.customFields() != null && body.name() == null && body.description() == null && body.archived() == null;
+        Project p = onlyFields ? access.writableProject(me, id) : access.managedProject(me, id);
         if (body.name() != null) p.setName(Access.required(body.name(), "Name"));
         if (body.description() != null) p.setDescription(Access.clean(body.description()));
         if (body.customFields() != null) p.setCustomFields(fieldNames(body.customFields()));

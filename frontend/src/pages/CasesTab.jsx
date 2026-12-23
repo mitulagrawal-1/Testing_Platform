@@ -462,7 +462,7 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
                 </Field>
               ))}
             </div>
-          ) : isPM && <p className="muted small" style={{ margin: 0 }}>Need another field, such as a Jira ID? Add custom fields in the project Settings.</p>}
+          ) : <p className="muted small" style={{ margin: 0 }}>Need another field, such as a Jira ID? Add custom fields in the project Settings.</p>}
           <div className="field">
             <span className="field-label">Steps <em>action and expected result</em></span>
             <div className="steps">

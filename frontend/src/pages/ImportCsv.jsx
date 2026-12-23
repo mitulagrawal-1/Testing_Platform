@@ -100,7 +100,7 @@ export function ImportCases({ project, onClose, onDone }) {
                endpoint={`/api/projects/${project.id}/cases/import`} toRow={toRow} fileName="test-cases.csv"
                columns={<><b>Title</b> (required), Module (e.g. "Checkout / Payment", created if missing), Preconditions, Steps and Expected (one per line, matched by line), Priority, Type, Tags (comma separated){custom.length > 0 && <>, and your custom fields: {custom.join(', ')}</>}.</>}
                known={columns.map(csvKey)}
-               unknownHint={project.myRole === 'TEST_MANAGER' ? 'To keep this data, add custom fields with these names in the project Settings first.' : 'To keep this data, ask a Test Manager to add custom fields with these names first.'}
+               unknownHint="To keep this data, add custom fields with these names in the project Settings first."
                template={[columns, ['Checkout / Payment', 'Pay with a saved card', 'User has a saved card', 'Open cart\nClick Pay', 'Cart opens\nOrder is confirmed', 'HIGH', 'Functional', 'smoke,payments', ...custom.map(() => '')]].map((l) => `${csvLine(l)}\n`).join('')}
                summary={(r) => `${r.created} cases imported${r.modulesCreated ? `, ${r.modulesCreated} modules created` : ''}`} />
   )

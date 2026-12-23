@@ -45,14 +45,14 @@ export default function Project() {
         <NavLink to={`/projects/${pid}/runs`}><Icon name="play" size={14} />Runs<span className="tab-count">{project.activeRuns}</span></NavLink>
         <NavLink to={`/projects/${pid}/tags`}><Icon name="tag" size={15} />Tags</NavLink>
         <NavLink to={`/projects/${pid}/members`}><Icon name="users" size={15} />Members</NavLink>
-        {isPM && <NavLink to={`/projects/${pid}/settings`}>Settings</NavLink>}
+        <NavLink to={`/projects/${pid}/settings`}>Settings</NavLink>
       </nav>
       <Routes>
         <Route index element={<CasesTab project={project} onChange={reload} />} />
         <Route path="runs" element={<RunsTab project={project} />} />
         <Route path="tags" element={<TagsTab project={project} />} />
         <Route path="members" element={<MembersTab project={project} />} />
-        {isPM && <Route path="settings" element={<SettingsTab project={project} />} />}
+        <Route path="settings" element={<SettingsTab project={project} />} />
         <Route path="*" element={<Empty icon="?" title="Nothing here"><Link to={`/projects/${pid}`}>Back to test cases</Link></Empty>} />
       </Routes>
     </>
@@ -314,7 +314,9 @@ function InviteMember({ project, onBack, onClose, onDone }) {
 
 /* ---------------- settings ---------------- */
 
+/** Managers see everything; testers only the custom fields. */
 function SettingsTab({ project }) {
+  const isPM = project.myRole === 'TEST_MANAGER'
   const toast = useToast()
   const confirm = useConfirm()
   const [form, setForm] = useState({ name: project.name, description: project.description || '' })
@@ -322,9 +324,10 @@ function SettingsTab({ project }) {
   const [busy, setBusy] = useState(false)
   const dirty = form.name.trim() !== project.name || form.description !== (project.description || '')
 
-  const save = async (body, msg) => {
+  const save = async (change, msg) => {
     setBusy(true)
     try {
+      const body = typeof change === 'function' ? await change() : change
       setCached(`/api/projects/${project.id}`, await api(`/api/projects/${project.id}`, { method: 'PUT', body }))
       refresh('/api/projects')
       toast(msg)
@@ -332,24 +335,26 @@ function SettingsTab({ project }) {
     } catch (e) { toast(e.message, 'error'); return false } finally { setBusy(false) }
   }
 
+  // Starts from the server's list, so a field a colleague just added isn't dropped.
+  const latestFields = async () => (await api(`/api/projects/${project.id}`)).customFields
   const addField = async (e) => {
     e.preventDefault()
-    if (await save({ customFields: [...project.customFields, field.trim()] }, `${field.trim()} added`)) { setField(''); refresh('/api/cases/') }
+    if (await save(async () => ({ customFields: [...await latestFields(), field.trim()] }), `${field.trim()} added`)) { setField(''); refresh('/api/cases/') }
   }
   const removeField = async (f) => {
     if (!(await confirm(`Remove ${f}?`, 'It disappears from every test case in this project. What was filled in is kept, and comes back if you add a field with exactly the same name.', { danger: true, ok: 'Remove' }))) return
-    if (await save({ customFields: project.customFields.filter((x) => x !== f) }, `${f} removed`)) refresh('/api/cases/')
+    if (await save(async () => ({ customFields: (await latestFields()).filter((x) => x !== f) }), `${f} removed`)) refresh('/api/cases/')
   }
 
   return (
     <div className="stack" style={{ maxWidth: 640 }}>
-      <section className="card card-pad stack">
+      {isPM && <section className="card card-pad stack">
         <h3>Project details</h3>
         <Field label="Name"><input value={form.name} maxLength={120} onChange={(e) => setForm({ ...form, name: e.target.value })} /></Field>
         <Field label="Key" hint="can't be changed, since case IDs use it"><input value={project.key} disabled /></Field>
         <Field label="Description"><textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
         <div><button className="btn" disabled={!dirty || busy || !form.name.trim()} onClick={() => save({ ...form, name: form.name.trim() }, 'Project saved')}>{busy ? 'Saving…' : 'Save changes'}</button></div>
-      </section>
+      </section>}
       <section className="card card-pad stack">
         <h3>Custom fields</h3>
         <p className="muted">Extra fields for this project's test cases, e.g. Jira ID or Sprint. They appear when creating a case and as columns in the CSV import.</p>
@@ -366,7 +371,7 @@ function SettingsTab({ project }) {
           </form>
         )}
       </section>
-      <section className="card card-pad stack">
+      {isPM && <section className="card card-pad stack">
         <h3>{project.archived ? 'Restore project' : 'Archive project'}</h3>
         <p className="muted">{project.archived
           ? 'Restoring makes the project editable again, so cases and runs can be changed and added.'
@@ -377,7 +382,7 @@ function SettingsTab({ project }) {
             save({ archived: !project.archived }, project.archived ? 'Project restored' : 'Project archived')
           }}>{project.archived ? 'Restore project' : 'Archive project'}</button>
         </div>
-      </section>
+      </section>}
     </div>
   )
 }

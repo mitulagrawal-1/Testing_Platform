@@ -18,7 +18,8 @@ export default function RunBuilder() {
   const { data: mods } = useApi(`/api/projects/${pid}/modules`)
   const { data: tags } = useApi(`/api/projects/${pid}/tags`)
   const { data: allCases } = useApi(`/api/projects/${pid}/cases`)
-  const { data: members } = useApi(`/api/projects/${pid}/members`)
+  const { data: everyone } = useApi(`/api/projects/${pid}/members`)
+  const members = everyone?.filter((m) => m.active !== false)
 
   const [details, setDetails] = useState({ name: '', description: '', build: '', dueDate: '' })
   const [sel, setSel] = useState({ moduleIds: [], tags: [], tagMatch: 'ANY', caseIds: [], priorities: [], excludeTags: [] })

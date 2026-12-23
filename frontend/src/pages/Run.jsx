@@ -593,7 +593,8 @@ function Player({ a }) {
 function AssignModal({ data, onClose, onDone }) {
   const toast = useToast()
   const { run, items } = data
-  const { data: members } = useApi(`/api/projects/${run.projectId}/members`)
+  const { data: everyone } = useApi(`/api/projects/${run.projectId}/members`)
+  const members = useMemo(() => everyone?.filter((m) => m.active !== false), [everyone])
   const [team, setTeam] = useState(run.team.map((p) => p.id))
   const [mode, setMode] = useState('even')
   const [one, setOne] = useState(run.team[0]?.id || null)

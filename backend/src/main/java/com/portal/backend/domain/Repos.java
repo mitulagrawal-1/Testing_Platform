@@ -22,6 +22,7 @@ public final class Repos {
     public interface ProjectMemberRepo extends JpaRepository<ProjectMember, Long> {
         List<ProjectMember> findByProjectId(Long projectId);
         List<ProjectMember> findByUserId(Long userId);
+        void deleteByUserId(Long userId);
         Optional<ProjectMember> findByProjectIdAndUserId(Long projectId, Long userId);
     }
 
@@ -62,6 +63,7 @@ public final class Repos {
 
     public interface TestRunRepo extends JpaRepository<TestRun, Long> {
         List<TestRun> findByProjectIdOrderByCreatedAtDesc(Long projectId);
+        List<TestRun> findByStatusNot(Enums.RunStatus status);
         List<TestRun> findByIdIn(Collection<Long> ids);
         List<TestRun> findByProjectIdIn(Collection<Long> projectIds);
     }
@@ -70,6 +72,7 @@ public final class Repos {
         List<TestRunMember> findByRunId(Long runId);
         List<TestRunMember> findByRunIdIn(Collection<Long> runIds);
         List<TestRunMember> findByUserId(Long userId);
+        void deleteByUserId(Long userId);
         void deleteByRunIdInAndUserId(Collection<Long> runIds, Long userId);
         void deleteByRunId(Long runId);
     }

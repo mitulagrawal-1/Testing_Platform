@@ -493,6 +493,8 @@ public class RunController {
                 .map(ProjectMember::getUserId).collect(Collectors.toSet());
         Set<Long> wanted = new LinkedHashSet<>(userIds);
         for (Long u : wanted) if (!allowed.contains(u)) throw Access.bad("Only people on the project can be on a run's team");
+        // Someone deactivated since the run was closed is dropped quietly: the page no longer offers them.
+        wanted.retainAll(users.findAllById(wanted).stream().filter(AppUser::isActive).map(AppUser::getId).toList());
         team.deleteByRunId(r.getId());
         team.flush();
         wanted.forEach(u -> team.save(new TestRunMember(r.getId(), u)));

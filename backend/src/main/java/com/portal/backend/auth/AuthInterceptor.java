@@ -40,6 +40,7 @@ public class AuthInterceptor implements HandlerInterceptor {
         String token = header != null && header.startsWith("Bearer ") ? header.substring(7).trim() : null;
         AppUser user = tokens.verify(token)
                 .flatMap(this::load)
+                .filter(AppUser::isActive)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Please log in"));
         req.setAttribute(CURRENT_USER, user);
 

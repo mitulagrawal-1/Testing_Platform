@@ -36,6 +36,9 @@ public class AuthController {
         if (user.isEmpty() || !ok) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Wrong email or password");
         }
+        if (!user.get().isActive()) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "This account is deactivated. Ask a Super Admin to reactivate it");
+        }
         return new LoginResponse(tokens.issue(user.get().getId()), UserView.of(user.get()));
     }
 

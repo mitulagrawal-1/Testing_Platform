@@ -21,7 +21,7 @@ public final class Dto {
         }
     }
 
-    public record Member(Long userId, String name, String email, Role role, Role globalRole) {}
+    public record Member(Long userId, String name, String email, Role role, Role globalRole, boolean active) {}
 
     public record ProjectSummary(Long id, String key, String name, String description, boolean archived,
                                  Role myRole, long moduleCount, long caseCount, long activeRuns, long myOpen,

@@ -180,7 +180,7 @@ function MembersTab({ project }) {
               <div key={m.userId} className="list-item">
                 <Avatar name={m.name} size={34} />
                 <div className="grow" style={{ minWidth: 0 }}>
-                  <b>{m.name}</b>{m.userId === user.id && <span className="muted"> (you)</span>}
+                  <b>{m.name}</b>{m.userId === user.id && <span className="muted"> (you)</span>}{m.active === false && <span className="muted"> · deactivated</span>}
                   <div className="muted small">{m.email}</div>
                 </div>
                 {isPM && !fixed && !project.archived ? (

@@ -1,15 +1,17 @@
 import { useState } from 'react'
-import { api, useApi, fmtDate, ROLE_LABELS } from '../api.js'
+import { api, refresh, useApi, fmtDate, ROLE_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
-import { Avatar, Empty, ErrorBox, Field, Icon, Menu, Modal, Segmented, Skeleton, useToast } from '../ui/ui.jsx'
+import { Avatar, Empty, ErrorBox, Field, Icon, Menu, Modal, Segmented, Skeleton, useConfirm, useToast } from '../ui/ui.jsx'
 
-/** Super Admin only: create accounts, change roles, reset passwords. */
+/** Super Admin only: create accounts, edit or deactivate them, change roles, reset passwords. */
 export default function Users() {
-  const { user } = useAuth()
+  const { user, setUser } = useAuth()
   const toast = useToast()
+  const confirm = useConfirm()
   const { data, error, loading, reload, setData } = useApi('/api/users')
   const [creating, setCreating] = useState(false)
   const [resetting, setResetting] = useState(null)
+  const [editing, setEditing] = useState(null)
   const [q, setQ] = useState('')
   useCrumbs([{ label: 'People' }])
 
@@ -25,6 +27,27 @@ export default function Users() {
       setData((d) => d.map((x) => (x.id === u.id ? saved : x)))
       toast(`${u.name} is now a ${ROLE_LABELS[role]}`)
     } catch (e) { setData(before); toast(e.message, 'error') }
+  }
+
+  const replace = (saved) => {
+    setData((d) => d.map((x) => (x.id === saved.id ? saved : x)))
+    refresh('/api/projects/') // names and emails also show in project member lists
+  }
+  const setActive = async (u, active) => {
+    if (!active && !(await confirm(`Deactivate ${u.name}?`, 'They are signed out and can’t sign in again. Cases assigned to them in open runs become unassigned. Their past results stay, and you can reactivate them any time.', { danger: true, ok: 'Deactivate' }))) return
+    try {
+      replace(await api(`/api/users/${u.id}`, { method: 'PUT', body: { active } }))
+      toast(`${u.name} ${active ? 'reactivated' : 'deactivated'}`)
+    } catch (e) { toast(e.message, 'error') }
+  }
+  const remove = async (u) => {
+    if (!(await confirm(`Delete ${u.name}?`, 'The account is removed for good. This only works for people with no test history; deactivate anyone else.', { danger: true, ok: 'Delete' }))) return
+    try {
+      await api(`/api/users/${u.id}`, { method: 'DELETE' })
+      setData((d) => d.filter((x) => x.id !== u.id))
+      refresh('/api/projects/')
+      toast(`${u.name} deleted`)
+    } catch (e) { toast(e.message, 'error') }
   }
 
   return (
@@ -45,17 +68,25 @@ export default function Users() {
               <div key={u.id} className="list-item">
                 <Avatar name={u.name} size={36} />
                 <div className="grow" style={{ minWidth: 0 }}>
-                  <b>{u.name}</b>{u.id === user.id && <span className="muted"> (you)</span>}
+                  <b>{u.name}</b>{u.id === user.id && <span className="muted"> (you)</span>} {u.active === false && <span className="pill run-not_started">Deactivated</span>}
                   <div className="muted small">{u.email} · added {fmtDate(u.createdAt)}</div>
                 </div>
                 <Segmented size="sm" value={u.role} disabled={u.id === user.id} onChange={(r) => setRole(u, r)} options={ROLE_OPTIONS} />
-                <Menu items={[{ label: 'Reset password', onClick: () => setResetting(u) }]} />
+                <Menu items={[
+                  { label: 'Edit details', onClick: () => setEditing(u) },
+                  { label: 'Reset password', onClick: () => setResetting(u) },
+                  u.id !== user.id && (u.active === false
+                    ? { label: 'Reactivate', onClick: () => setActive(u, true) }
+                    : { label: 'Deactivate', onClick: () => setActive(u, false) }),
+                  u.id !== user.id && { label: 'Delete', danger: true, onClick: () => remove(u) },
+                ]} />
               </div>
             ))}
           </div>
         )}
       </section>
       {creating && <NewUser onClose={() => setCreating(false)} onDone={(u) => { setData((d) => [u, ...(d || [])]); setCreating(false) }} />}
+      {editing && <EditUser u={editing} onClose={() => setEditing(null)} onDone={(u) => { replace(u); if (u.id === user.id) setUser(u); setEditing(null) }} />}
       {resetting && <ResetPassword u={resetting} onClose={() => setResetting(null)} />}
     </>
   )
@@ -91,6 +122,33 @@ function NewUser({ onClose, onDone }) {
         <Field label="Role">
           <Segmented value={f.role} onChange={(r) => setF({ ...f, role: r })} options={ROLE_OPTIONS} />
         </Field>
+        {err && <div className="error-box">{err}</div>}
+      </form>
+    </Modal>
+  )
+}
+
+function EditUser({ u, onClose, onDone }) {
+  const toast = useToast()
+  const [f, setF] = useState({ name: u.name, email: u.email })
+  const [err, setErr] = useState(null)
+  const [busy, setBusy] = useState(false)
+  const submit = async (e) => {
+    e.preventDefault()
+    if (!f.name.trim()) { setErr('Enter a name'); return }
+    setBusy(true)
+    setErr(null)
+    try {
+      const saved = await api(`/api/users/${u.id}`, { method: 'PUT', body: { name: f.name.trim(), email: f.email.trim() } })
+      toast(`${saved.name} saved`)
+      onDone(saved)
+    } catch (e2) { setErr(e2.message); setBusy(false) }
+  }
+  return (
+    <Modal title={`Edit ${u.name}`} onClose={onClose} footer={<><button className="btn btn-ghost" onClick={onClose}>Cancel</button><button className="btn" form="eu" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button></>}>
+      <form id="eu" className="stack" onSubmit={submit}>
+        <Field label="Full name"><input autoFocus required maxLength={100} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
+        <Field label="Email" hint="they sign in with this"><input type="email" required maxLength={200} value={f.email} onChange={(e) => setF({ ...f, email: e.target.value })} /></Field>
         {err && <div className="error-box">{err}</div>}
       </form>
     </Modal>

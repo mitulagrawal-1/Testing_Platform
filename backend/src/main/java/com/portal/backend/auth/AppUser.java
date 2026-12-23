@@ -25,6 +25,11 @@ public class AppUser {
     @Column(nullable = false, length = 32)
     private Role role;
 
+    /** False: can't sign in or be given work, but their history and project roles are kept. */
+    @org.hibernate.annotations.ColumnDefault("true") // so the column can be added to existing accounts
+    @Column(nullable = false)
+    private boolean active = true;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
@@ -40,11 +45,14 @@ public class AppUser {
 
     public Long getId() { return id; }
     public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
     public String getName() { return name; }
     public String getPasswordHash() { return passwordHash; }
     public void setPasswordHash(String passwordHash) { this.passwordHash = passwordHash; }
     public Role getRole() { return role; }
     public void setRole(Role role) { this.role = role; }
     public void setName(String name) { this.name = name; }
+    public boolean isActive() { return active; }
+    public void setActive(boolean active) { this.active = active; }
     public Instant getCreatedAt() { return createdAt; }
 }

@@ -145,7 +145,7 @@ public class ProjectController {
             Set<Long> colleagues = colleagues(me);
             all = all.stream().filter(u -> colleagues.contains(u.getId())).toList();
         }
-        return all.stream().filter(u -> u.getRole() != Role.SUPER_ADMIN)
+        return all.stream().filter(u -> u.isActive() && u.getRole() != Role.SUPER_ADMIN)
                 .map(com.portal.backend.auth.UserView::of).toList();
     }
 
@@ -171,6 +171,7 @@ public class ProjectController {
             Role accountRole = role == Role.TEST_MANAGER && !Access.isAdmin(me) && me.getRole() != Role.TEST_MANAGER ? Role.TESTER : role;
             u = users.save(new AppUser(email, name, encoder.encode(body.password()), accountRole));
         }
+        if (!u.isActive()) throw Access.conflict("That account is deactivated. Ask a Super Admin to reactivate it");
         if (members.findByProjectIdAndUserId(p.getId(), u.getId()).isEmpty()) {
             members.save(new ProjectMember(p.getId(), u.getId(), role));
         }
@@ -202,7 +203,7 @@ public class ProjectController {
         access.managedProject(me, id);
         // Test Managers only see people from their own projects; anyone else is added by email.
         if (!Access.isAdmin(me) && !colleagues(me).contains(body.userId())) throw Access.notFound("User");
-        if (!users.existsById(body.userId())) throw Access.notFound("User");
+        if (users.findById(body.userId()).filter(AppUser::isActive).isEmpty()) throw Access.notFound("User");
         Role role = Access.projectRole(body.role());
         var existing = members.findByProjectIdAndUserId(id, body.userId());
         if (existing.isPresent()) existing.get().setRole(role);
@@ -250,7 +251,7 @@ public class ProjectController {
                 .filter(m -> byId.containsKey(m.getUserId()))
                 .map(m -> {
                     AppUser u = byId.get(m.getUserId());
-                    return new Dto.Member(u.getId(), u.getName(), u.getEmail(), m.getRole(), u.getRole());
+                    return new Dto.Member(u.getId(), u.getName(), u.getEmail(), m.getRole(), u.getRole(), u.isActive());
                 })
                 .sorted(Comparator.comparing(Dto.Member::name, String.CASE_INSENSITIVE_ORDER))
                 .toList();

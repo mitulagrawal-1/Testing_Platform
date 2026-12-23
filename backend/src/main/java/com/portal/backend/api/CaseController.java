@@ -59,7 +59,8 @@ public class CaseController {
             @Size(max = 100) List<Step> steps,
             Priority priority,
             @Size(max = 40) String type,
-            @Size(max = 30) List<String> tags) {}
+            @Size(max = 30) List<String> tags,
+            Map<String, String> customFields) {}
 
     public record BulkBody(
             @NotEmpty List<Long> caseIds,
@@ -77,7 +78,8 @@ public class CaseController {
             @Size(max = 100) List<Step> steps,
             Priority priority,
             @Size(max = 40) String type,
-            @Size(max = 30) List<String> tags) {}
+            @Size(max = 30) List<String> tags,
+            Map<String, String> customFields) {}
 
     public record ImportBody(@NotNull @Size(min = 1, max = 2000) List<@Valid ImportRow> rows) {}
 
@@ -117,7 +119,7 @@ public class CaseController {
     }
 
     public record VersionView(int version, String title, String preconditions, List<Step> steps, Priority priority,
-                              String type, Dto.UserRef editedBy, Instant editedAt) {}
+                              String type, Map<String, String> customFields, Dto.UserRef editedBy, Instant editedAt) {}
 
     public record ResultView(Result result, String comment, String bugLink, String videoLink, String os, String browser, Dto.UserRef executedBy, Instant executedAt,
                              Long runId, String runName, String build, Long itemId) {}
@@ -130,7 +132,7 @@ public class CaseController {
     @GetMapping("/cases/{id}/history")
     @Transactional(readOnly = true)
     public CaseHistory history(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id) {
-        access.testCase(me, id);
+        Project p = access.project(me, access.testCase(me, id).getProjectId());
         List<TestCaseVersion> saved = versions.findByTestCaseIdOrderByVersionDesc(id);
         List<CaseChange> moves = changes.findByTestCaseIdOrderByCreatedAtDesc(id);
         Map<Long, TestRunItem> itemById = runItems.findByTestCaseIdIn(List.of(id)).stream()
@@ -146,7 +148,7 @@ public class CaseController {
 
         return new CaseHistory(
                 saved.stream().map(v -> new VersionView(v.getVersion(), v.getTitle(), v.getPreconditions(), v.getSteps(),
-                        v.getPriority(), v.getType(), refs.get(v.getCreatedBy()), v.getCreatedAt())).toList(),
+                        v.getPriority(), v.getType(), shownFields(p, v.getCustomFields()), refs.get(v.getCreatedBy()), v.getCreatedAt())).toList(),
                 moves.stream().map(m -> new ChangeView(m.getNote(), refs.get(m.getUserId()), m.getCreatedAt())).toList(),
                 attempts.stream().map(h -> {
                     TestRun r = runById.get(itemById.get(h.getItemId()).getRunId());
@@ -177,7 +179,7 @@ public class CaseController {
         Project p = access.writableProject(me, pid);
         checkModule(pid, body.moduleId());
         TestCase c = new TestCase(pid, body.moduleId(), access.lockCounters(p).nextCaseNumber(), me.getId());
-        applyContent(c, body);
+        applyContent(p, c, body);
         setTags(c, body.tags());
         c = cases.save(c);
         versions.save(new TestCaseVersion(c, me.getId()));
@@ -193,9 +195,9 @@ public class CaseController {
         int before = mods.size();
         for (ImportRow row : body.rows()) {
             Long moduleId = modulePath(pid, row.module(), mods);
-            CaseBody cb = new CaseBody(moduleId, row.title(), row.preconditions(), row.steps(), row.priority(), row.type(), row.tags());
+            CaseBody cb = new CaseBody(moduleId, row.title(), row.preconditions(), row.steps(), row.priority(), row.type(), row.tags(), row.customFields());
             TestCase c = new TestCase(pid, moduleId, p.nextCaseNumber(), me.getId());
-            applyContent(c, cb);
+            applyContent(p, c, cb);
             setTags(c, cb.tags());
             c = cases.save(c);
             versions.save(new TestCaseVersion(c, me.getId()));
@@ -225,18 +227,18 @@ public class CaseController {
         return parent;
     }
 
-    /** Content changes (title, preconditions, steps, priority, type) save a new version; tags and module are logged as changes instead. */
+    /** Content changes (title, preconditions, steps, priority, type, custom fields) save a new version; tags and module are logged as changes instead. */
     @PutMapping("/cases/{id}")
     public Dto.CaseDetail update(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
                                  @Valid @RequestBody CaseBody body) {
         TestCase c = access.testCase(me, id);
-        access.writableProject(me, c.getProjectId());
+        Project p = access.writableProject(me, c.getProjectId());
         if (c.getStatus() == CaseStatus.ARCHIVED) throw Access.conflict("This case is archived. Restore it to edit it");
         checkModule(c.getProjectId(), body.moduleId());
         String before = fingerprint(c);
         Long oldModule = c.getModuleId();
         List<String> oldTags = tagNames(c);
-        applyContent(c, body);
+        applyContent(p, c, body);
         c.setModuleId(body.moduleId());
         setTags(c, body.tags());
         bumpIfChanged(c, before, me);
@@ -323,7 +325,7 @@ public class CaseController {
         }
     }
 
-    private void applyContent(TestCase c, CaseBody body) {
+    private void applyContent(Project p, TestCase c, CaseBody body) {
         c.setTitle(body.title().trim());
         c.setPreconditions(Access.clean(body.preconditions()));
         List<Step> steps = body.steps() == null ? List.of() : body.steps().stream()
@@ -334,6 +336,30 @@ public class CaseController {
         c.setSteps(new ArrayList<>(steps));
         c.setPriority(body.priority() == null ? Priority.MEDIUM : body.priority());
         c.setType(Access.clean(body.type()));
+        if (body.customFields() != null) applyCustomFields(p, c, body.customFields());
+    }
+
+    /** Sets every field the project has now; values of fields removed from the project are left alone. */
+    private static void applyCustomFields(Project p, TestCase c, Map<String, String> given) {
+        given.forEach((name, value) -> {
+            if (Access.clean(value) == null) return;
+            if (!p.getCustomFields().contains(name)) throw Access.bad("This project has no custom field \"" + name + "\". Reload the page and try again");
+            if (value.length() > 2000) throw Access.bad(name + " can be at most 2000 characters");
+        });
+        Map<String, String> next = new TreeMap<>(c.getCustomFields());
+        for (String name : p.getCustomFields()) {
+            String value = Access.clean(given.get(name));
+            if (value == null) next.remove(name);
+            else next.put(name, value);
+        }
+        c.setCustomFields(next);
+    }
+
+    /** The filled-in values of the project's current fields, in the project's order. */
+    static Map<String, String> shownFields(Project p, Map<String, String> values) {
+        Map<String, String> out = new LinkedHashMap<>();
+        for (String name : p.getCustomFields()) if (values.containsKey(name)) out.put(name, values.get(name));
+        return out;
     }
 
     private void bumpIfChanged(TestCase c, String before, AppUser me) {
@@ -363,7 +389,8 @@ public class CaseController {
 
     private static String fingerprint(TestCase c) {
         return String.join("\u0001", String.valueOf(c.getTitle()), String.valueOf(c.getPreconditions()),
-                String.valueOf(c.getSteps()), String.valueOf(c.getPriority()), String.valueOf(c.getType()));
+                String.valueOf(c.getSteps()), String.valueOf(c.getPriority()), String.valueOf(c.getType()),
+                new TreeMap<>(c.getCustomFields()).toString()); // sorted: jsonb does not keep key order
     }
 
     private void checkModule(Long pid, Long moduleId) {
@@ -423,6 +450,6 @@ public class CaseController {
         return new Dto.CaseDetail(c.getId(), key(p, c), c.getNumber(), c.getModuleId(), moduleName, c.getTitle(),
                 c.getPreconditions(), c.getSteps(), c.getPriority(), c.getType(), c.getStatus(), c.getVersion(),
                 tagNames(c), access.userRef(c.getCreatedBy()), c.getCreatedAt(), c.getUpdatedAt(),
-                runItems.existsByTestCaseId(c.getId()));
+                runItems.existsByTestCaseId(c.getId()), shownFields(p, c.getCustomFields()));
     }
 }

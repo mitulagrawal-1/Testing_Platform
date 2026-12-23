@@ -669,6 +669,8 @@ public class RunController {
         caseView.put("steps", snap.map(TestCaseVersion::getSteps).orElse(c.getSteps()));
         caseView.put("priority", snap.map(TestCaseVersion::getPriority).orElse(c.getPriority()));
         caseView.put("type", snap.map(TestCaseVersion::getType).orElse(c.getType()));
+        caseView.put("customFields", CaseController.shownFields(p,
+                snap.map(TestCaseVersion::getCustomFields).orElse(c.getCustomFields())));
         caseView.put("tags", CaseController.tagNames(c));
         caseView.put("moduleName", c.getModuleId() == null ? NO_MODULE
                 : modules.findById(c.getModuleId()).map(TestModule::getName).orElse(null));

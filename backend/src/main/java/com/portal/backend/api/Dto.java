@@ -24,7 +24,8 @@ public final class Dto {
     public record Member(Long userId, String name, String email, Role role, Role globalRole) {}
 
     public record ProjectSummary(Long id, String key, String name, String description, boolean archived,
-                                 Role myRole, long moduleCount, long caseCount, long activeRuns, long myOpen) {}
+                                 Role myRole, long moduleCount, long caseCount, long activeRuns, long myOpen,
+                                 List<String> customFields) {}
 
     public record ModuleView(Long id, Long parentId, String name, String description, long caseCount) {}
 
@@ -37,7 +38,8 @@ public final class Dto {
     public record CaseDetail(Long id, String key, int number, Long moduleId, String moduleName, String title,
                              String preconditions, List<Step> steps, Priority priority, String type,
                              CaseStatus status, int version, List<String> tags, UserRef createdBy,
-                             Instant createdAt, Instant updatedAt, boolean usedInRuns) {}
+                             Instant createdAt, Instant updatedAt, boolean usedInRuns,
+                             Map<String, String> customFields) {}
 
     /** Result counts for a run, a module or a person. */
     public static final class Counts {

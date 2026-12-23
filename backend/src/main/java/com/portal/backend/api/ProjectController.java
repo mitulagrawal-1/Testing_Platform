@@ -60,7 +60,8 @@ public class ProjectController {
             @NotBlank @Size(max = 120) String name,
             @Size(max = 5000) String description) {}
 
-    public record UpdateProject(@Size(max = 120) String name, @Size(max = 5000) String description, Boolean archived) {}
+    public record UpdateProject(@Size(max = 120) String name, @Size(max = 5000) String description, Boolean archived,
+                                @Size(max = 20, message = "can hold at most 20 names") List<String> customFields) {}
 
     public record AddMember(@NotNull Long userId, @NotNull Role role) {}
 
@@ -96,8 +97,28 @@ public class ProjectController {
         Project p = access.managedProject(me, id);
         if (body.name() != null) p.setName(Access.required(body.name(), "Name"));
         if (body.description() != null) p.setDescription(Access.clean(body.description()));
+        if (body.customFields() != null) p.setCustomFields(fieldNames(body.customFields()));
         if (body.archived() != null) p.setArchived(body.archived());
         return summary(me, p);
+    }
+
+    /** Columns of the case import that already mean something. */
+    private static final Set<String> BUILT_IN = Set.of("module", "title", "preconditions", "steps", "expected", "priority", "type", "tags");
+
+    /** Trims and checks names. They double as CSV headers, so they must differ the way csv.js compares headers. */
+    private static List<String> fieldNames(List<String> names) {
+        Set<String> seen = new HashSet<>();
+        List<String> out = new ArrayList<>();
+        for (String n : names) {
+            String name = Access.required(n, "Field name");
+            if (name.length() > 60) throw Access.bad("Field names can be at most 60 characters");
+            String key = name.toLowerCase(Locale.ROOT).replaceAll("[\\s_-]+", "");
+            if (key.isEmpty()) throw Access.bad("Field names need a letter or digit");
+            if (BUILT_IN.contains(key)) throw Access.bad(name + " is already a standard field");
+            if (!seen.add(key)) throw Access.bad("There is already a field called " + name);
+            out.add(name);
+        }
+        return out;
     }
 
     // ---- members ----
@@ -262,7 +283,8 @@ public class ProjectController {
         return list.stream().map(p -> new Dto.ProjectSummary(p.getId(), p.getKey(), p.getName(), p.getDescription(), p.isArchived(),
                 Access.isAdmin(me) ? Role.TEST_MANAGER : myRoles.get(p.getId()),
                 moduleCounts.getOrDefault(p.getId(), 0L), caseCounts.getOrDefault(p.getId(), 0L),
-                activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L))).toList();
+                activeByProject.getOrDefault(p.getId(), 0L), myOpenByProject.getOrDefault(p.getId(), 0L),
+                p.getCustomFields())).toList();
     }
 
     private static Map<Long, Long> toCounts(List<Object[]> rows) {

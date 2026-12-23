@@ -6,6 +6,7 @@ import org.hibernate.type.SqlTypes;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /** A saved copy of a test case's content, so past run results show what was actually tested. */
 @Entity
@@ -39,6 +40,10 @@ public class TestCaseVersion {
     @Column(length = 40)
     private String type;
 
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "custom_fields", columnDefinition = "jsonb")
+    private Map<String, String> customFields;
+
     @Column(name = "created_by", nullable = false)
     private Long createdBy;
 
@@ -56,6 +61,7 @@ public class TestCaseVersion {
         this.steps = List.copyOf(c.getSteps());
         this.priority = c.getPriority();
         this.type = c.getType();
+        this.customFields = c.getCustomFields();
         this.createdBy = by;
     }
 
@@ -66,6 +72,7 @@ public class TestCaseVersion {
     public List<Step> getSteps() { return steps; }
     public Enums.Priority getPriority() { return priority; }
     public String getType() { return type; }
+    public Map<String, String> getCustomFields() { return customFields == null ? Map.of() : customFields; }
     public Long getCreatedBy() { return createdBy; }
     public Instant getCreatedAt() { return createdAt; }
 }

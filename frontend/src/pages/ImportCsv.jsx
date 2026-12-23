@@ -1,23 +1,27 @@
 import { useState } from 'react'
 import { api, PRIORITIES, RESULT_LABELS } from '../api.js'
-import { csvRecords } from '../csv.js'
+import { csvKey, csvLine, csvRecords, unknownHeaders } from '../csv.js'
 import { Field, Modal, useToast } from '../ui/ui.jsx'
 
 /**
  * Picks a CSV file, turns each record into a request row with `toRow` (which returns a string to
  * reject that line), and posts all rows in one call. The server saves all rows or none.
+ * Columns not in `known` (header keys) are reported as skipped.
  */
-function CsvImport({ title, columns, template, fileName, toRow, endpoint, summary, onClose, onDone }) {
+function CsvImport({ title, columns, template, fileName, toRow, known, unknownHint, endpoint, summary, onClose, onDone }) {
   const toast = useToast()
   const [rows, setRows] = useState(null)
   const [errors, setErrors] = useState([])
+  const [skipped, setSkipped] = useState([])
   const [busy, setBusy] = useState(false)
 
   const pick = async (file) => {
     if (!file) return
     const out = []
     const errs = []
-    csvRecords(await file.text()).forEach((rec, i) => {
+    const text = await file.text()
+    setSkipped(known ? unknownHeaders(text, known) : [])
+    csvRecords(text).forEach((rec, i) => {
       const r = toRow(rec)
       if (typeof r === 'string') errs.push(`Row ${i + 2}: ${r}`) // row 1 is the header
       else out.push(r)
@@ -59,6 +63,7 @@ function CsvImport({ title, columns, template, fileName, toRow, endpoint, summar
         </div>
         <Field label="CSV file"><input type="file" accept=".csv,text/csv" onChange={(e) => pick(e.target.files[0])} /></Field>
         {rows && !errors.length && <div className="banner banner-info">{rows.length} row{rows.length === 1 ? '' : 's'} ready to import.</div>}
+        {skipped.length > 0 && <div className="banner">{skipped.length === 1 ? 'This column' : 'These columns'} will not be imported: <b>{skipped.join(', ')}</b>. {unknownHint}</div>}
         {errors.length > 0 && (
           <div className="error-box">
             {errors.slice(0, 15).map((e) => <div key={e}>{e}</div>)}
@@ -72,7 +77,11 @@ function CsvImport({ title, columns, template, fileName, toRow, endpoint, summar
 
 const lines = (s) => (s ? s.split(/\r?\n/).map((x) => x.replace(/^\s*\d+[.)]\s*/, '').trim()) : [])
 
+const CASE_COLUMNS = ['Module', 'Title', 'Preconditions', 'Steps', 'Expected', 'Priority', 'Type', 'Tags']
+
 export function ImportCases({ project, onClose, onDone }) {
+  const custom = project.customFields
+  const columns = [...CASE_COLUMNS, ...custom]
   const toRow = (r) => {
     if (!r.title) return 'title is empty'
     const priority = r.priority ? r.priority.toUpperCase() : null
@@ -83,13 +92,16 @@ export function ImportCases({ project, onClose, onDone }) {
     return {
       module: r.module || null, title: r.title, preconditions: r.preconditions || null, steps, priority,
       type: r.type || null, tags: r.tags ? r.tags.split(/[,;]/).map((t) => t.trim()).filter(Boolean) : [],
+      customFields: Object.fromEntries(custom.map((f) => [f, r[csvKey(f)] || ''])),
     }
   }
   return (
     <CsvImport title={`Import test cases into ${project.key}`} onClose={onClose} onDone={onDone}
                endpoint={`/api/projects/${project.id}/cases/import`} toRow={toRow} fileName="test-cases.csv"
-               columns={<><b>Title</b> (required), Module (e.g. "Checkout / Payment", created if missing), Preconditions, Steps and Expected (one per line, matched by line), Priority, Type, Tags (comma separated).</>}
-               template={'Module,Title,Preconditions,Steps,Expected,Priority,Type,Tags\n"Checkout / Payment","Pay with a saved card","User has a saved card","Open cart\nClick Pay","Cart opens\nOrder is confirmed",HIGH,Functional,"smoke,payments"\n'}
+               columns={<><b>Title</b> (required), Module (e.g. "Checkout / Payment", created if missing), Preconditions, Steps and Expected (one per line, matched by line), Priority, Type, Tags (comma separated){custom.length > 0 && <>, and your custom fields: {custom.join(', ')}</>}.</>}
+               known={columns.map(csvKey)}
+               unknownHint={project.myRole === 'TEST_MANAGER' ? 'To keep this data, add custom fields with these names in the project Settings first.' : 'To keep this data, ask a Test Manager to add custom fields with these names first.'}
+               template={[columns, ['Checkout / Payment', 'Pay with a saved card', 'User has a saved card', 'Open cart\nClick Pay', 'Cart opens\nOrder is confirmed', 'HIGH', 'Functional', 'smoke,payments', ...custom.map(() => '')]].map((l) => `${csvLine(l)}\n`).join('')}
                summary={(r) => `${r.created} cases imported${r.modulesCreated ? `, ${r.modulesCreated} modules created` : ''}`} />
   )
 }

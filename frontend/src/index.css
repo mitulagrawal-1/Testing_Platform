@@ -67,6 +67,7 @@ input, select, textarea {
 }
 input::placeholder, textarea::placeholder { color: #a8a8ae; }
 textarea { resize: vertical; min-height: 70px; }
+textarea.one-line { min-height: 0; }
 input:hover, select:hover, textarea:hover { border-color: #d2d2ce; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--brand); box-shadow: 0 0 0 3px var(--brand-ring); }
 input:disabled { background: var(--mute-soft); color: var(--ink-3); }

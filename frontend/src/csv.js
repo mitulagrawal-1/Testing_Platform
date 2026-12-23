@@ -22,9 +22,18 @@ export function parseCsv(text) {
   return rows.filter((r) => r.some((c) => c.trim() !== ''))
 }
 
+/** How headers are compared: "Bug link", "bug_link" and "BugLink" are the same column. */
+export const csvKey = (header) => header.trim().toLowerCase().replace(/[\s_-]+/g, '')
+
+/** One CSV line, quoting the cells that need it. */
+export const csvLine = (cells) => cells.map((c) => (/[",\r\n]/.test(c) ? `"${c.replaceAll('"', '""')}"` : c)).join(',')
+
+/** Headers in the file that aren't one of `keys`. */
+export const unknownHeaders = (text, keys) => (parseCsv(text)[0] || []).map((h) => h.trim()).filter((h) => h && !keys.includes(csvKey(h)))
+
 /** CSV rows as objects keyed by the header, lowercased with spaces removed ("Bug link" -> "buglink"). */
 export function csvRecords(text) {
   const [head = [], ...body] = parseCsv(text)
-  const keys = head.map((h) => h.trim().toLowerCase().replace(/[\s_-]+/g, ''))
+  const keys = head.map(csvKey)
   return body.map((r) => Object.fromEntries(keys.map((k, i) => [k, (r[i] ?? '').trim()])))
 }

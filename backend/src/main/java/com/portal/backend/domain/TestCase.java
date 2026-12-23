@@ -8,6 +8,7 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 @Entity
@@ -45,6 +46,11 @@ public class TestCase {
 
     @Column(length = 40)
     private String type;
+
+    /** Custom field name -> value. Values of fields since removed from the project stay here, hidden. */
+    @JdbcTypeCode(SqlTypes.JSON)
+    @Column(name = "custom_fields", columnDefinition = "jsonb")
+    private Map<String, String> customFields;
 
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 16)
@@ -93,6 +99,8 @@ public class TestCase {
     public void setPriority(Enums.Priority priority) { this.priority = priority; }
     public String getType() { return type; }
     public void setType(String type) { this.type = type; }
+    public Map<String, String> getCustomFields() { return customFields == null ? Map.of() : customFields; }
+    public void setCustomFields(Map<String, String> customFields) { this.customFields = customFields; }
     public Enums.CaseStatus getStatus() { return status; }
     public void setStatus(Enums.CaseStatus status) { this.status = status; }
     public int getVersion() { return version; }

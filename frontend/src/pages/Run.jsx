@@ -6,7 +6,7 @@ import {
   Avatar, AvatarStack, Drawer, Empty, ErrorBox, Field, Icon, Menu, Modal, Pager, PriorityTag, ProgressBar, ResultPill, Ring,
   RunStatus, Segmented, Skeleton, SortTh, Spinner, TagChip, useConfirm, useTable, useToast,
 } from '../ui/ui.jsx'
-import { StepsView } from './CasesTab.jsx'
+import { CustomField, StepsView } from './CasesTab.jsx'
 
 export default function Run() {
   const { rid } = useParams()
@@ -461,6 +461,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
           <span className="grow" />
           <span className="muted small">{item.assignee ? `Assigned to ${item.assignee.name}` : 'Unassigned'}</span>
         </div>
+        {c.customFields && Object.keys(c.customFields).length > 0 && <dl className="kv">{Object.entries(c.customFields).map(([f, value]) => <CustomField key={f} name={f} value={value} />)}</dl>}
         {c.preconditions && <div><div className="eyebrow" style={{ marginBottom: 6 }}>Preconditions</div><div className="note">{c.preconditions}</div></div>}
         <div><div className="eyebrow" style={{ marginBottom: 6 }}>Steps</div><StepsView steps={c.steps} /></div>
 

@@ -359,7 +359,7 @@ function BulkTags({ mode, count, suggestions, onClose, onApply }) {
 
 /* ---------------- case drawer: view + edit ---------------- */
 
-const emptyCase = (moduleId) => ({ moduleId, title: '', preconditions: '', steps: [{ action: '', expected: '' }], priority: 'MEDIUM', type: '', tags: [] })
+const emptyCase = (moduleId) => ({ moduleId, title: '', preconditions: '', steps: [{ action: '', expected: '' }], priority: 'MEDIUM', type: '', tags: [], customFields: {} })
 
 function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, readOnly, onClose, onSaved, onDeleted }) {
   const toast = useToast()
@@ -379,7 +379,7 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
   const close = async () => { if (await confirmLeave()) onClose() }
 
   const startEdit = () => {
-    const f = { moduleId: c.moduleId, title: c.title, preconditions: c.preconditions || '', steps: c.steps.length ? c.steps : [{ action: '', expected: '' }], priority: c.priority, type: c.type || '', tags: c.tags }
+    const f = { moduleId: c.moduleId, title: c.title, preconditions: c.preconditions || '', steps: c.steps.length ? c.steps : [{ action: '', expected: '' }], priority: c.priority, type: c.type || '', tags: c.tags, customFields: c.customFields }
     original.current = JSON.stringify(f)
     setForm(f)
     setEditing(true)
@@ -454,6 +454,15 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
             <TagInput value={form.tags} onChange={(t) => setForm({ ...form, tags: t })} suggestions={tagSuggestions} />
           </Field>
           <Field label="Preconditions" hint="optional"><textarea value={form.preconditions} placeholder="User account exists" onChange={(e) => setForm({ ...form, preconditions: e.target.value })} /></Field>
+          {project.customFields.length > 0 ? (
+            <div className="grid-2">
+              {project.customFields.map((f) => (
+                <Field key={f} label={f} hint="optional">
+                  <textarea rows={1} className="one-line" maxLength={2000} value={form.customFields[f] || ''} onChange={(e) => setForm({ ...form, customFields: { ...form.customFields, [f]: e.target.value } })} />
+                </Field>
+              ))}
+            </div>
+          ) : isPM && <p className="muted small" style={{ margin: 0 }}>Need another field, such as a Jira ID? Add custom fields in the project Settings.</p>}
           <div className="field">
             <span className="field-label">Steps <em>action and expected result</em></span>
             <div className="steps">
@@ -505,6 +514,7 @@ function CaseDrawer({ project, caseId, byId, defaultModule, tagSuggestions, read
           <dt>Priority</dt><dd><PriorityTag p={c.priority} /></dd>
           <dt>Type</dt><dd>{c.type || '–'}</dd>
           <dt>Tags</dt><dd className="chips">{c.tags.length ? c.tags.map((t) => <TagChip key={t} name={t} />) : '–'}</dd>
+          {project.customFields.map((f) => <CustomField key={f} name={f} value={c.customFields[f]} />)}
         </dl>
         {c.preconditions && <div><div className="eyebrow" style={{ marginBottom: 6 }}>Preconditions</div><div className="note">{c.preconditions}</div></div>}
         <div>
@@ -543,7 +553,8 @@ function CaseHistory({ caseId, tab }) {
     )
   }
 
-  const edits = [...data.versions.map((v, i) => ({ ...v, old: data.versions[i + 1] })), ...data.changes]
+  const versions = data.versions.map((v) => ({ customFields: {}, ...v }))
+  const edits = [...versions.map((v, i) => ({ ...v, old: versions[i + 1] })), ...data.changes]
     .sort((a, b) => new Date(b.editedAt) - new Date(a.editedAt))
   return (
     <div className="history">
@@ -551,12 +562,13 @@ function CaseHistory({ caseId, tab }) {
         const old = v.old
         const changed = old && ['title', 'preconditions', 'steps', 'priority', 'type']
           .filter((k) => JSON.stringify(v[k]) !== JSON.stringify(old[k]))
+          .concat(Object.keys({ ...old.customFields, ...v.customFields }).filter((f) => v.customFields[f] !== old.customFields[f]))
         return (
           <div key={i} className="h-item">
             <Avatar name={v.editedBy?.name || '?'} size={26} />
             <div className="h-body">
               <div className="row row-wrap"><b>{v.editedBy?.name}</b>{v.version && <span>v{v.version}</span>}<span className="muted small">{fmtDateTime(v.editedAt)}</span></div>
-              <div style={{ whiteSpace: 'pre-line' }}>{v.note || (changed ? `Changed ${changed.join(', ')}` : 'Created')}</div>
+              <div style={{ whiteSpace: 'pre-line' }}>{v.note || (!changed ? 'Created' : changed.length ? `Changed ${changed.join(', ')}` : 'Changed a custom field that was since removed')}</div>
               {v.version && <details style={{ marginTop: 4 }}>
                 <summary className="small muted" style={{ cursor: 'pointer' }}>Show this version</summary>
                 <div className="stack" style={{ marginTop: 8 }}>
@@ -564,6 +576,7 @@ function CaseHistory({ caseId, tab }) {
                     <dt>Title</dt><dd>{v.title}</dd>
                     <dt>Priority</dt><dd><PriorityTag p={v.priority} /></dd>
                     <dt>Type</dt><dd>{v.type || '–'}</dd>
+                    {Object.entries(v.customFields).map(([f, value]) => <CustomField key={f} name={f} value={value} />)}
                   </dl>
                   {v.preconditions && <div className="note">{v.preconditions}</div>}
                   <StepsView steps={v.steps} />
@@ -574,6 +587,16 @@ function CaseHistory({ caseId, tab }) {
         )
       })}
     </div>
+  )
+}
+
+/** One custom field in a dl.kv list; web addresses become links. */
+export function CustomField({ name, value }) {
+  return (
+    <>
+      <dt>{name}</dt>
+      <dd style={{ whiteSpace: 'pre-line', overflowWrap: 'anywhere' }}>{/^https?:\/\/\S+$/i.test(value) ? <a href={value} target="_blank" rel="noreferrer noopener">{value}</a> : value || '–'}</dd>
+    </>
   )
 }
 

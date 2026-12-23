@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { api, prefetch, refresh, setCached, useApi, fmtDate, ROLE_LABELS, PROJECT_ROLE_LABELS } from '../api.js'
 import { useAuth, useCrumbs } from '../App.jsx'
@@ -11,7 +11,9 @@ import CasesTab from './CasesTab.jsx'
 
 export default function Project() {
   const { pid } = useParams()
-  const { data: project, error, reload } = useApi(`/api/projects/${pid}`)
+  const { data, error, reload } = useApi(`/api/projects/${pid}`)
+  // Until a deploy finishes, the backend can be a version behind and not send customFields.
+  const project = useMemo(() => data && { customFields: [], ...data }, [data])
   useCrumbs([{ label: 'Projects', to: '/projects' }, { label: project ? project.name : '…' }])
 
   // Warm the other tabs in the background so switching between them is instant.
@@ -316,6 +318,7 @@ function SettingsTab({ project }) {
   const toast = useToast()
   const confirm = useConfirm()
   const [form, setForm] = useState({ name: project.name, description: project.description || '' })
+  const [field, setField] = useState('')
   const [busy, setBusy] = useState(false)
   const dirty = form.name.trim() !== project.name || form.description !== (project.description || '')
 
@@ -325,7 +328,17 @@ function SettingsTab({ project }) {
       setCached(`/api/projects/${project.id}`, await api(`/api/projects/${project.id}`, { method: 'PUT', body }))
       refresh('/api/projects')
       toast(msg)
-    } catch (e) { toast(e.message, 'error') } finally { setBusy(false) }
+      return true
+    } catch (e) { toast(e.message, 'error'); return false } finally { setBusy(false) }
+  }
+
+  const addField = async (e) => {
+    e.preventDefault()
+    if (await save({ customFields: [...project.customFields, field.trim()] }, `${field.trim()} added`)) { setField(''); refresh('/api/cases/') }
+  }
+  const removeField = async (f) => {
+    if (!(await confirm(`Remove ${f}?`, 'It disappears from every test case in this project. What was filled in is kept, and comes back if you add a field with exactly the same name.', { danger: true, ok: 'Remove' }))) return
+    if (await save({ customFields: project.customFields.filter((x) => x !== f) }, `${f} removed`)) refresh('/api/cases/')
   }
 
   return (
@@ -336,6 +349,22 @@ function SettingsTab({ project }) {
         <Field label="Key" hint="can't be changed, since case IDs use it"><input value={project.key} disabled /></Field>
         <Field label="Description"><textarea value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
         <div><button className="btn" disabled={!dirty || busy || !form.name.trim()} onClick={() => save({ ...form, name: form.name.trim() }, 'Project saved')}>{busy ? 'Saving…' : 'Save changes'}</button></div>
+      </section>
+      <section className="card card-pad stack">
+        <h3>Custom fields</h3>
+        <p className="muted">Extra fields for this project's test cases, e.g. Jira ID or Sprint. They appear when creating a case and as columns in the CSV import.</p>
+        {project.customFields.map((f) => (
+          <div key={f} className="row between">
+            <span style={{ overflowWrap: 'anywhere' }}>{f}</span>
+            {!project.archived && <button className="btn btn-sm btn-ghost" disabled={busy} aria-label={`Remove ${f}`} onClick={() => removeField(f)}>Remove</button>}
+          </div>
+        ))}
+        {!project.archived && project.customFields.length < 20 && (
+          <form className="row" onSubmit={addField}>
+            <input className="grow" aria-label="New field name" placeholder="New field name" maxLength={60} value={field} onChange={(e) => setField(e.target.value)} />
+            <button className="btn" disabled={busy || !field.trim()}>Add field</button>
+          </form>
+        )}
       </section>
       <section className="card card-pad stack">
         <h3>{project.archived ? 'Restore project' : 'Archive project'}</h3>

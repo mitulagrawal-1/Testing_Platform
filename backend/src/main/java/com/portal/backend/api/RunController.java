@@ -8,11 +8,19 @@ import com.portal.backend.domain.Repos.*;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import org.springframework.http.HttpStatus;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.core.SqlParameterValue;
+import org.springframework.jdbc.core.support.SqlBinaryValue;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.*;
@@ -35,13 +43,15 @@ public class RunController {
     private final TestRunItemRepo items;
     private final TestRunItemHistoryRepo history;
     private final AttachmentRepo attachments;
+    private final JdbcTemplate jdbc;
     private final com.portal.backend.auth.AppUserRepository users;
 
     public RunController(Access access, ProjectRepo projects, ProjectMemberRepo projectMembers, ModuleRepo modules,
                          TestCaseRepo cases, TestCaseVersionRepo versions, TestRunRepo runs, TestRunMemberRepo team,
-                         TestRunItemRepo items, TestRunItemHistoryRepo history, AttachmentRepo attachments,
+                         TestRunItemRepo items, TestRunItemHistoryRepo history, AttachmentRepo attachments, JdbcTemplate jdbc,
                          com.portal.backend.auth.AppUserRepository users) {
         this.attachments = attachments;
+        this.jdbc = jdbc;
         this.users = users;
         this.access = access;
         this.projects = projects;
@@ -81,8 +91,9 @@ public class RunController {
     public record Upload(@Size(max = 255) String name, @NotBlank String dataUrl) {}
 
     public record ResultBody(@NotNull Result result, @Size(max = 10000) String comment, @Size(max = 500) String bugLink,
+                             @Size(max = 2000) @Pattern(regexp = "(?i)\\s*(https?://\\S+\\s*)?", message = "must start with http:// or https://") String videoLink,
                              @Size(max = 60) String os, @Size(max = 60) String browser,
-                             @Size(max = 10, message = "can hold at most 10 screenshots") List<@Valid Upload> attachments) {}
+                             @Size(max = MAX_ATTACHMENTS, message = "can hold at most 10 screenshots") List<@Valid Upload> attachments) {}
 
     /** One CSV row of a past run: which run, which case (by key, e.g. SHOP-12) and its result. */
     public record PastRow(@NotBlank @Size(max = 200) String run, @Size(max = 100) String build, @NotBlank String caseKey,
@@ -95,6 +106,9 @@ public class RunController {
     private static final Set<String> IMAGE_TYPES = Set.of("image/png", "image/jpeg", "image/gif", "image/webp");
     private static final String NO_MODULE = "No module";
     private static final int MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+    private static final Set<String> VIDEO_TYPES = Set.of("video/mp4", "video/webm", "video/quicktime");
+    // shortcut: videos live in Postgres (25 MB each, see application.properties), move them to object storage when it fills up
+    private static final int MAX_ATTACHMENTS = 10;
 
     // ---- runs in a project ----
 
@@ -276,7 +290,7 @@ public class RunController {
         List<byte[]> decoded = ups.stream().map(RunController::decodeImage).toList(); // validate before saving anything
         i.record(body.result(), comment, Access.clean(body.bugLink()),
                 Access.clean(body.os()), Access.clean(body.browser()), me.getId(), Instant.now());
-        TestRunItemHistory h = history.save(new TestRunItemHistory(i));
+        TestRunItemHistory h = history.save(new TestRunItemHistory(i, Access.clean(body.videoLink())));
         for (int k = 0; k < ups.size(); k++) {
             String type = ups.get(k).dataUrl().substring(5, ups.get(k).dataUrl().indexOf(';'));
             String name = Objects.requireNonNullElse(Access.clean(ups.get(k).name()), "screenshot-" + (k + 1));
@@ -284,6 +298,30 @@ public class RunController {
         }
         if (r.getStatus() == RunStatus.NOT_STARTED) r.setStatus(RunStatus.IN_PROGRESS);
         return itemDetail(me, i);
+    }
+
+    /**
+     * Adds a video to an attempt just recorded. Unlike a screenshot it never sits in memory: Tomcat spools the upload
+     * to disk and it streams from there into Postgres. Allowed even if the run was closed while it uploaded.
+     */
+    @PostMapping("/run-attempts/{id}/videos")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void addVideo(@RequestAttribute(AuthInterceptor.CURRENT_USER) AppUser me, @PathVariable Long id,
+                         @RequestParam MultipartFile file) throws IOException {
+        TestRunItemHistory h = history.findById(id).orElseThrow(() -> Access.notFound("Result"));
+        TestRunItem i = items.findById(h.getItemId()).orElseThrow(() -> Access.notFound("Result"));
+        access.writableProject(me, access.run(me, i.getRunId()).getProjectId());
+        if (!me.getId().equals(h.getExecutedBy())) throw Access.forbidden("Only the person who recorded this result can add a video to it");
+        String type = file.getContentType();
+        if (type == null || !VIDEO_TYPES.contains(type)) throw Access.bad("Videos must be MP4, WebM or MOV files");
+        if (file.isEmpty()) throw Access.bad("The video is empty");
+        if (attachments.countByHistoryId(id) >= MAX_ATTACHMENTS) throw Access.bad("A result can hold at most 10 files");
+        String name = Objects.requireNonNullElse(Access.clean(file.getOriginalFilename()), "video");
+        try (InputStream in = file.getInputStream()) {
+            jdbc.update("insert into run_item_attachments (item_id, history_id, name, content_type, data, uploaded_by, created_at) values (?, ?, ?, ?, ?, ?, now())",
+                    i.getId(), id, name.substring(0, Math.min(name.length(), 255)), type,
+                    new SqlParameterValue(Types.BINARY, new SqlBinaryValue(in, file.getSize())), me.getId());
+        }
     }
 
     /** One screenshot as a data URL, so the page can show it with a normal authenticated API call. */
@@ -617,7 +655,7 @@ public class RunController {
         Map<Long, List<Map<String, Object>>> shots = attempts.isEmpty() ? Map.of() : attachments
                 .listByHistoryIds(attempts.stream().map(TestRunItemHistory::getId).toList()).stream()
                 .collect(Collectors.groupingBy(row -> (Long) row[2],
-                        Collectors.mapping(row -> Map.<String, Object>of("id", row[0], "name", row[1]), Collectors.toList())));
+                        Collectors.mapping(row -> Map.<String, Object>of("id", row[0], "name", row[1], "type", row[3]), Collectors.toList())));
         Set<Long> userIds = new HashSet<>();
         attempts.forEach(h -> userIds.add(h.getExecutedBy()));
         userIds.add(i.getAssigneeId());
@@ -652,9 +690,11 @@ public class RunController {
         out.put("case", caseView);
         out.put("history", attempts.stream().map(h -> {
             Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", h.getId());
             m.put("result", h.getResult());
             m.put("comment", h.getComment());
             m.put("bugLink", h.getBugLink());
+            m.put("videoLink", h.getVideoLink());
             m.put("os", h.getOs());
             m.put("browser", h.getBrowser());
             m.put("executedBy", refs.get(h.getExecutedBy()));

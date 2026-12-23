@@ -305,6 +305,9 @@ export default function Run() {
   )
 }
 
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
+const VIDEO_TYPES = ['video/mp4', 'video/webm', 'video/quicktime']
+
 const RESULT_ICONS = { PASSED: '✓', FAILED: '✕', BLOCKED: '⊘', SKIPPED: '↷', RETEST: '↻' }
 
 function countsOf(items) {
@@ -323,7 +326,8 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   const [bugLink, setBugLink] = useState('')
   const [os, setOs] = useState('')
   const [browser, setBrowser] = useState('')
-  const [shots, setShots] = useState([]) // [{ name, dataUrl }] screenshots for this result
+  const [shots, setShots] = useState([]) // files for this result: screenshots { name, dataUrl } and videos { name, file }
+  const [videoLink, setVideoLink] = useState('')
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState(null)
 
@@ -337,24 +341,28 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     setOs((fresh ? localStorage.getItem('tp_os') : item.os) || '')
     setBrowser((fresh ? localStorage.getItem('tp_browser') : item.browser) || '')
     setShots([])
+    setVideoLink('')
   }, [item])
 
   const addShots = async (files) => {
-    const imgs = [...files].filter((f) => f.type.startsWith('image/'))
-    if (!imgs.length) return false
-    const big = imgs.find((f) => f.size > 5 * 1024 * 1024)
-    if (big) { setErr(`${big.name || 'Screenshot'} is over 5 MB`); return true }
-    const read = await Promise.all(imgs.map((f, k) => new Promise((ok) => {
+    const picked = [...files]
+    if (!picked.length) return
+    setErr(null)
+    const wrong = picked.find((f) => !IMAGE_TYPES.includes(f.type) && !VIDEO_TYPES.includes(f.type))
+    if (wrong) { setErr(`${wrong.name} can't be attached: use PNG, JPEG, GIF, WebP, MP4, WebM or MOV`); return }
+    const isVideo = (f) => VIDEO_TYPES.includes(f.type)
+    const big = picked.find((f) => f.size > (isVideo(f) ? 25 : 5) * 1024 * 1024)
+    if (big) { setErr(isVideo(big) ? `${big.name} is over 25 MB. Add a video link instead` : `${big.name || 'Screenshot'} is over 5 MB`); return }
+    const read = await Promise.all(picked.map((f, k) => isVideo(f) ? { name: f.name, file: f } : new Promise((ok) => {
       const r = new FileReader()
       r.onload = () => ok({ name: f.name && f.name !== 'image.png' ? f.name : `screenshot-${Date.now()}-${k}.png`, dataUrl: r.result })
       r.readAsDataURL(f)
     })))
     setShots((s) => [...s, ...read].slice(0, 10))
-    return true
   }
-  // Ctrl+V anywhere in the result box: pasted images become screenshots, pasted text stays text.
+  // Ctrl+V anywhere in the result box: pasted images and videos are attached, pasted text stays text.
   const onPaste = (e) => {
-    const files = [...e.clipboardData.files].filter((f) => f.type.startsWith('image/'))
+    const files = [...e.clipboardData.files].filter((f) => /^(image|video)\//.test(f.type))
     if (files.length) { e.preventDefault(); addShots(files) }
   }
 
@@ -385,6 +393,7 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
   const save = useCallback((goNext) => {
     if (!result) { setErr('Pick a result'); return }
     if (needsComment && !comment.trim()) { setErr(result === 'FAILED' ? 'Say what failed' : 'Give the reason it is blocked'); return }
+    if (videoLink.trim() && !/^https?:\/\/\S+$/i.test(videoLink.trim())) { setErr('The video link must start with http:// or https://'); return }
     setErr(null)
     const key = item?.case?.key
     const moving = goNext && nextOpen
@@ -392,15 +401,22 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
     onPatch(itemId, { result, comment: comment.trim() || null, bugLink: bugLink.trim() || null })
     if (moving) onNavigate(nextOpen.id)
     else setBusy(true)
-    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, os, browser, attachments: shots } })
-      .then(() => {
+    api(`/api/run-items/${itemId}/result`, { method: 'POST', body: { result, comment, bugLink, videoLink, os, browser, attachments: shots.filter((s) => !s.file) } })
+      .then(async (saved) => {
         toast(`${key}: ${RESULT_LABELS[result]}`)
+        // Videos go up one by one after the result, which is safe even if one of them fails.
+        for (const v of shots.filter((s) => s.file)) {
+          const form = new FormData()
+          form.append('file', v.file)
+          await api(`/api/run-attempts/${saved.history[0].id}/videos`, { method: 'POST', body: form })
+            .catch((e) => toast(`${key}: the result is saved, but ${v.name} was not uploaded: ${e.message}`, 'error'))
+        }
         // Nothing left to open in this list: close the drawer (and offer to close the run).
         if (!moving) onFinished()
       })
       .catch((e) => toast(`${key} was not saved: ${e.message}`, 'error'))
       .finally(() => { setBusy(false); onSaved() })
-  }, [result, needsComment, comment, bugLink, os, browser, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, toast])
+  }, [result, needsComment, comment, bugLink, videoLink, os, browser, shots, itemId, item, nextOpen, onNavigate, onPatch, onSaved, onFinished, toast])
 
   // Keyboard: P F B S R pick a result, Enter saves and moves on, J/K step through cases.
   useEffect(() => {
@@ -472,23 +488,24 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
                 <datalist id="browser-options">{BROWSER_OPTIONS.map((b) => <option key={b} value={b} />)}</datalist>
               </Field>
             </div>
-            <Field label="Screenshots" hint="optional · paste with Ctrl+V or attach">
+            <Field label="Screenshots and videos" hint="optional · paste with Ctrl+V or attach · videos up to 25 MB">
               <div className="shots">
                 {shots.map((s, k) => (
                   <div key={k} className="shot">
-                    <img src={s.dataUrl} alt={s.name} />
+                    {s.file ? <VideoTile name={s.name} /> : <img src={s.dataUrl} alt={s.name} />}
                     <button type="button" className="icon-btn" aria-label={`Remove ${s.name}`} onClick={() => setShots(shots.filter((_, j) => j !== k))}>✕</button>
                   </div>
                 ))}
                 {shots.length < 10 && (
-                  <label className="shot shot-add" title="Attach images">
-                    <input type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple hidden
+                  <label className="shot shot-add" title="Attach images or videos">
+                    <input type="file" accept={[...IMAGE_TYPES, ...VIDEO_TYPES].join()} multiple hidden
                            onChange={(e) => { addShots(e.target.files); e.target.value = '' }} />
                     <Icon name="plus" size={16} />
                   </label>
                 )}
               </div>
             </Field>
+            <Field label="Video link" hint="optional, e.g. Loom or Google Drive"><input type="url" maxLength={2000} value={videoLink} placeholder="https://…" onChange={(e) => setVideoLink(e.target.value)} /></Field>
             {(result === 'FAILED' || bugLink) && (
               <Field label="Bug link" hint="optional, e.g. a Jira ticket"><input value={bugLink} placeholder="https://…" onChange={(e) => setBugLink(e.target.value)} /></Field>
             )}
@@ -507,7 +524,8 @@ function Execute({ itemId, order, canWork, onNavigate, onClose, onSaved, onPatch
                     <div className="row"><b>{h.executedBy?.name}</b><ResultPill r={h.result} /><span className="muted small">{fmtDateTime(h.executedAt)}</span>{envText(h) && <span className="muted small">{envText(h)}</span>}</div>
                     {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
                     {h.bugLink && <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a>}
-                    {h.attachments?.length > 0 && <div className="shots" style={{ marginTop: 6 }}>{h.attachments.map((a) => <Shot key={a.id} a={a} />)}</div>}
+                    {h.videoLink && <div><a href={h.videoLink} target="_blank" rel="noreferrer noopener" className="small">Video ↗</a></div>}
+                    {h.attachments?.length > 0 && <div className="shots" style={{ marginTop: 6 }}>{h.attachments.map((a) => a.type.startsWith('video/') ? <Video key={a.id} a={a} /> : <Shot key={a.id} a={a} />)}</div>}
                   </div>
                 </div>
               ))}
@@ -529,6 +547,42 @@ function Shot({ a }) {
         {data ? <img src={data.dataUrl} alt={a.name} /> : <Spinner />}
       </button>
       {open && <Modal wide title={a.name} onClose={() => setOpen(false)}><img src={data.dataUrl} alt={a.name} style={{ maxWidth: '100%' }} /></Modal>}
+    </>
+  )
+}
+
+const VideoTile = ({ name }) => <span className="shot-video"><Icon name="play" size={18} /><span>{name}</span></span>
+
+/** A saved video: downloaded only when opened. */
+function Video({ a }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button type="button" className="shot" title={a.name} aria-label={`Play ${a.name}`} onClick={() => setOpen(true)}><VideoTile name={a.name} /></button>
+      {open && <Modal wide title={a.name} onClose={() => setOpen(false)}><Player a={a} /></Modal>}
+    </>
+  )
+}
+
+function Player({ a }) {
+  const [src, setSrc] = useState(null)
+  const [unplayable, setUnplayable] = useState(false)
+  const [error, setError] = useState(null)
+  useEffect(() => {
+    let url, gone = false
+    api(`/api/attachments/${a.id}/file`)
+      .then((blob) => { if (!gone) setSrc(url = URL.createObjectURL(blob)) })
+      .catch((e) => { if (!gone) setError(e) })
+    return () => { gone = true; if (url) URL.revokeObjectURL(url) }
+  }, [a.id])
+  if (error) return <ErrorBox error={error} />
+  if (!src) return <Spinner />
+  return (
+    <>
+      {unplayable
+        ? <p className="muted">This browser can't play this video. Download it to watch it.</p>
+        : <video src={src} controls autoPlay onError={() => setUnplayable(true)} style={{ width: '100%', maxHeight: '70vh' }} />}
+      <a href={src} download={a.name} className="small">Download</a>
     </>
   )
 }

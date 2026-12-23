@@ -34,6 +34,11 @@ public class ApiErrors {
         return ResponseEntity.status(409).body(Map.of("error", "That clashed with another change made at the same time. Try again"));
     }
 
+    @ExceptionHandler(org.springframework.web.multipart.MaxUploadSizeExceededException.class)
+    public ResponseEntity<Map<String, String>> tooBig(org.springframework.web.multipart.MaxUploadSizeExceededException e) {
+        return ResponseEntity.status(413).body(Map.of("error", "Each video can be at most 25 MB"));
+    }
+
     @ExceptionHandler(HttpMessageNotReadableException.class)
     public ResponseEntity<Map<String, String>> unreadable(HttpMessageNotReadableException e) {
         return ResponseEntity.badRequest().body(Map.of("error", "Invalid request body"));

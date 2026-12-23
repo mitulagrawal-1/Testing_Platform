@@ -534,6 +534,8 @@ a:hover > .go, .click:hover > .go { transform: translateX(2px); color: var(--ink
 .shot { position: relative; width: 88px; height: 64px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--panel); padding: 0; display: grid; place-items: center; cursor: pointer; }
 .shot img { width: 100%; height: 100%; object-fit: cover; }
 .shot .icon-btn { position: absolute; top: 2px; right: 2px; width: 20px; height: 20px; font-size: 11px; background: rgba(255,255,255,.9); }
+.shot-video { display: grid; justify-items: center; gap: 4px; width: 100%; padding: 0 6px; color: var(--ink-3); }
+.shot-video span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11px; }
 .shot-add { border-style: dashed; color: var(--ink-3); }
 .h-item { display: flex; gap: 10px; align-items: flex-start; }
 .h-item .h-body { flex: 1; font-size: 13px; }

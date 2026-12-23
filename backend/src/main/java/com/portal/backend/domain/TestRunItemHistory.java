@@ -33,6 +33,10 @@ public class TestRunItemHistory {
     @Column(length = 60)
     private String browser;
 
+    /** Where a screen recording of this attempt is hosted (Loom, Drive...). */
+    @Column(name = "video_link", length = 2000)
+    private String videoLink;
+
     @Column(name = "executed_by", nullable = false)
     private Long executedBy;
 
@@ -40,6 +44,11 @@ public class TestRunItemHistory {
     private Instant executedAt;
 
     protected TestRunItemHistory() {
+    }
+
+    public TestRunItemHistory(TestRunItem item, String videoLink) {
+        this(item);
+        this.videoLink = videoLink;
     }
 
     public TestRunItemHistory(TestRunItem item) {
@@ -58,6 +67,7 @@ public class TestRunItemHistory {
     public Enums.Result getResult() { return result; }
     public String getComment() { return comment; }
     public String getBugLink() { return bugLink; }
+    public String getVideoLink() { return videoLink; }
     public String getOs() { return os; }
     public String getBrowser() { return browser; }
     public Long getExecutedBy() { return executedBy; }

@@ -4,7 +4,7 @@ import jakarta.persistence.*;
 
 import java.time.Instant;
 
-/** A screenshot attached to one recorded attempt on a run item, as evidence. */
+/** A screenshot or video attached to one recorded attempt on a run item, as evidence. */
 @Entity
 @Table(name = "run_item_attachments", indexes = @Index(columnList = "history_id"))
 public class Attachment {

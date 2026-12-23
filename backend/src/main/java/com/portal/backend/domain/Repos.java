@@ -1,6 +1,7 @@
 package com.portal.backend.domain;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
 
@@ -84,10 +85,20 @@ public final class Repos {
     }
 
     public interface AttachmentRepo extends JpaRepository<Attachment, Long> {
-        /** [id, name, historyId] rows: the list view, without loading image bytes. */
-        @Query("select a.id, a.name, a.historyId from Attachment a where a.historyId in :ids order by a.id")
+        /** [id, name, historyId, contentType] rows: the list view, without loading file bytes. */
+        @Query("select a.id, a.name, a.historyId, a.contentType from Attachment a where a.historyId in :ids order by a.id")
         List<Object[]> listByHistoryIds(@Param("ids") Collection<Long> historyIds);
-        void deleteByItemIdIn(Collection<Long> itemIds);
+        long countByHistoryId(Long historyId);
+        /** [itemId, contentType, size] of one attachment, without loading its bytes. */
+        @Query(value = "select item_id, content_type, octet_length(data) from run_item_attachments where id = :id", nativeQuery = true)
+        List<Object[]> describe(@Param("id") Long id);
+        /** Part of a file; {@code from} counts from 1. */
+        @Query(value = "select substring(data from :from for :len) from run_item_attachments where id = :id", nativeQuery = true)
+        byte[] chunk(@Param("id") Long id, @Param("from") int from, @Param("len") int len);
+        /** One delete statement: a derived delete would first load every video into memory. */
+        @Modifying
+        @Query("delete from Attachment a where a.itemId in :ids")
+        void deleteByItemIdIn(@Param("ids") Collection<Long> itemIds);
     }
 
     public interface TestRunItemHistoryRepo extends JpaRepository<TestRunItemHistory, Long> {

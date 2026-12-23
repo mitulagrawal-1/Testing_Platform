@@ -47,12 +47,13 @@ export function usePending() {
   return n
 }
 
-/** fetch() against the backend with the login token attached; throws Error(message) on failure. */
+/** fetch() against the backend with the login token attached; throws Error(message) on failure. A FormData body is sent as is, and a video comes back as a Blob. */
 export async function api(path, { method = 'GET', body } = {}) {
   const headers = {}
   const token = getToken()
   if (token) headers.Authorization = `Bearer ${token}`
-  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const isForm = body instanceof FormData // the browser sets its content type
+  if (body !== undefined && !isForm) headers['Content-Type'] = 'application/json'
 
   setPending(1)
   try {
@@ -61,13 +62,15 @@ export async function api(path, { method = 'GET', body } = {}) {
       res = await fetch(`${API_URL}${path}`, {
         method,
         headers,
-        body: body === undefined ? undefined : JSON.stringify(body),
+        body: body === undefined || isForm ? body : JSON.stringify(body),
       })
     } catch {
       throw new Error('Cannot reach the server. It may be waking up: try again in a few seconds.')
     }
 
-    const data = res.status === 204 ? null : await res.json().catch(() => null)
+    const data = res.status === 204 ? null
+      : res.headers.get('Content-Type')?.startsWith('video/') ? await res.blob()
+      : await res.json().catch(() => null)
     if (!res.ok) {
       // A late 401 for an old token must not log out a newer session.
       if (res.status === 401 && path !== '/api/auth/login' && token && getToken() === token) {

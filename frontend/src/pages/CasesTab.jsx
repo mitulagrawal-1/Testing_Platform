@@ -535,6 +535,7 @@ function CaseHistory({ caseId, tab }) {
               <div className="small"><Link to={`/runs/${h.runId}?item=${h.itemId}`}>{h.runName}</Link>{h.build && <span className="muted"> · build {h.build}</span>}</div>
               {h.comment && <div style={{ marginTop: 2 }}>{h.comment}</div>}
               {h.bugLink && (/^https?:/i.test(h.bugLink) ? <a href={h.bugLink} target="_blank" rel="noreferrer noopener" className="small">{h.bugLink}</a> : <span className="small">{h.bugLink}</span>)}
+              {h.videoLink && <div><a href={h.videoLink} target="_blank" rel="noreferrer noopener" className="small">Video ↗</a></div>}
             </div>
           </div>
         ))}
